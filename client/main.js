@@ -14,19 +14,14 @@ import { Hud } from './hud.js';
 import { Renderer } from './render/renderer.js';
 import { SKIN_PALETTE } from './render/playermodel.js';
 import { AudioEngine } from './audio/audio.js';
-import { DemoRecorder } from './demo.js';
-import { DemoStore, DemoPlayer, unpackDemo, downloadDemo } from './demoplayer.js';
 
 const $ = (id) => document.getElementById(id);
 const settings = load();
 const canvas = $('gl');
 const hud = new Hud();
 const audio = new AudioEngine();
-let renderer = null, cg = null, input = null, host = null, running = false, loadingMap = false, demoPlayer = null;
-// demos: every match is recorded (setting "Record demos") and kept in IndexedDB; the Demos panel lists / plays / exports them
-const demoStore = new DemoStore({ keep: 10 });
-const recorder = new DemoRecorder({ onDemo: (d) => demoStore.add(d).then((rec) => { refreshDemos(); console.log('[demo] saved', rec.name, Math.round(rec.bytes / 1024) + ' KB'); }).catch((e) => console.warn('[demo] not saved:', e)) });
-window.__arena = { get cg() { return cg; }, get renderer() { return renderer; }, get audio() { return audio; }, get input() { return input; }, get host() { return host; }, get demo() { return demoPlayer; }, demos: demoStore, recorder, hud, settings }; // for automated evidence capture
+let renderer = null, cg = null, input = null, host = null, running = false, loadingMap = false;
+window.__arena = { get cg() { return cg; }, get renderer() { return renderer; }, get audio() { return audio; }, get input() { return input; }, get host() { return host; }, hud, settings }; // for automated evidence capture
 
 // ---- menu ----
 const MODE_BLURB = { duel: '5分間で倒した数を競う・同点ならサドンデスの延長戦', arena: 'ラウンド制・1キルで決着（90秒経ったら体力が多いほうの勝ち）・6ラウンド先取', royale: `全員が敵・最大${ROYALE.maxPlayers}人・復活なし・安全地帯が縮む・最後の1人が勝ち` };
@@ -36,10 +31,6 @@ $('sens').oninput = (e) => { settings.sens = +e.target.value; $('sens-v').textCo
 $('fov').oninput = (e) => { settings.fov = +e.target.value; $('fov-v').textContent = settings.fov; if (renderer) renderer.setFov(settings.fov); save(); };
 $('vol').oninput = (e) => { settings.vol = +e.target.value; audio.setVolume(settings.vol); save(); };
 $('opt-cshair').onchange = (e) => { settings.bigCrosshair = e.target.checked; $('crosshair').classList.toggle('large', settings.bigCrosshair); save(); };
-$('opt-announcer').checked = settings.announcer !== false;
-$('opt-announcer').onchange = (e) => { settings.announcer = e.target.checked; audio.announcerEnabled = settings.announcer; if (!settings.announcer) audio.stopAnnounce(); save(); };
-$('opt-demos').checked = settings.recordDemos !== false;
-$('opt-demos').onchange = (e) => { settings.recordDemos = e.target.checked; save(); if (!settings.recordDemos) recorder.disarm(); else if (cg && cg.localId) recorder.arm(DemoRecorder.headerFrom(cg)); };
 // map / mode selectors (host side; the guest learns both from the WELCOME handshake), bot difficulty for practice
 for (const mp of MAPS) { const o = document.createElement('option'); o.value = mp.id; o.textContent = mp.title; $('map').appendChild(o); }
 if (!MAPS.some((mp) => mp.id === settings.map)) settings.map = DEFAULT_MAP;
@@ -202,28 +193,6 @@ const copyText = async (text, btn) => {
 };
 $('btn-copy-code').onclick = () => copyText($('p2p-code').value, $('btn-copy-code'));
 $('btn-copy-link').onclick = () => copyText(location.origin + location.pathname + '?join=' + encodeURIComponent($('p2p-code').value), $('btn-copy-link'));
-// ---- demos panel: the library (newest first) with Play / Download / Delete, and Load file to import one ----
-async function refreshDemos() {
-  const list = $('demos-list');
-  let demos = [];
-  try { demos = await demoStore.list(); } catch (e) { list.innerHTML = '<div class="none">リプレイを保存できません（' + esc(e.message) + '）</div>'; return; }
-  if (!demos.length) { list.innerHTML = '<div class="none">リプレイはまだありません。設定の「リプレイを記録」がオンなら毎試合記録されます</div>'; return; }
-  list.innerHTML = demos.map((d) => `<div class="demo" data-id="${d.id}"><div class="n">${esc(d.name)}</div><div class="m">${fmtDur(d.duration)} · ${d.snaps || '?'}スナップショット · ${Math.round(d.bytes / 1024)} KB${d.gz ? ' gzip' : ''}</div><div class="b"><button class="play primary">再生</button><button class="dl">ダウンロード</button><button class="del">削除</button></div></div>`).join('');
-  for (const row of list.querySelectorAll('.demo')) {
-    const id = +row.dataset.id;
-    row.querySelector('.play').onclick = async () => { try { $('demos-status').textContent = 'リプレイを読み込み中...'; const demo = await demoStore.get(id); $('demos-status').textContent = ''; start({ kind: 'demo', demo }); } catch (e) { $('demos-status').textContent = '再生できません: ' + e.message; } };
-    row.querySelector('.dl').onclick = async () => { try { const rec = await demoStore.getRecord(id); const name = await downloadDemo(rec); $('demos-status').textContent = '保存しました: ' + name; } catch (e) { $('demos-status').textContent = 'ダウンロードに失敗しました: ' + e.message; } };
-    row.querySelector('.del').onclick = async () => { await demoStore.remove(id); refreshDemos(); };
-  }
-}
-$('btn-demo-load').onclick = () => $('demo-file').click();
-$('demo-file').onchange = async (e) => {
-  const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
-  try { $('demos-status').textContent = f.name + ' を読み込み中...'; const demo = await unpackDemo(f); const rec = await demoStore.add(demo); await refreshDemos(); $('demos-status').textContent = '読み込みました: ' + rec.name; }
-  catch (err) { $('demos-status').textContent = '読み込みに失敗しました: ' + err.message; }
-};
-$('demos-panel').addEventListener('toggle', () => { if ($('demos-panel').open) refreshDemos(); });
-refreshDemos();
 function fmtDur(ms) { const s = Math.round((ms || 0) / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
 function esc(t) { return String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
 // ?auto=1 joins the server (bot=1: practice); ?auto=1&local=1 runs a browser-hosted practice match (no server needed)
@@ -244,14 +213,14 @@ async function loadArena(mapName) {
   return map;
 }
 
+// No announcer voice pack: audio.announce() finds no clips and the countdown / FIGHT fall back to the synthesized cues.
 async function start(mode) {
   if (running) return;
-  if (mode.kind === 'demo') return startDemo(mode.demo);
   settings.name = mode.name || $('name').value.trim() || 'プレイヤー'; settings.server = $('server').value.trim(); save();
   $('full-panel').classList.add('hidden');
   status('読み込み中...');
   try {
-    audio.init(); audio.resume(); audio.setVolume(settings.vol); audio.announcerEnabled = settings.announcer !== false; audio.loadVoices().catch((err) => console.warn('[audio] voice pack', err)); audio.loadSamples().catch((err) => console.warn('[audio] sample pack', err));
+    audio.init(); audio.resume(); audio.setVolume(settings.vol); audio.announcerEnabled = false; audio.loadSamples().catch((err) => console.warn('[audio] sample pack', err));
     let transport, mapName = settings.map || DEFAULT_MAP, gameMode = settings.mode || 'duel';
     const ident = { skin: settings.skin, color: settings.color };
     const hostOpts = () => ({ mode: gameMode, rules: { physics: settings.physics, ...(rulesOverride || {}) }, log: (...m) => console.log('[host]', ...m) });
@@ -322,9 +291,6 @@ async function start(mode) {
     const map = await loadArena(mapName);
     let hostWaiting = mode.kind === 'host' || mode.kind === 'host-room';
     const game = cg = new ClientGame(map, transport, { mode: gameMode, name: settings.name, skin: ident.skin, color: ident.color, interpSnaps: settings.interp, onEvent: onEvent, onKick: (r) => { if (r === 'server full' || r === 'spectators full') { stop(''); roomFull(mode, r); } else stop('切断されました: ' + (KICK_JA[r] || r)); }, spectator: !!mode.spectate,
-      // demo recording: armed on WELCOME (map / mode / rules known), every snapshot on arrival, the view per frame in loop()
-      onWelcome: (m) => { if (settings.recordDemos !== false) recorder.arm(DemoRecorder.headerFrom(game, m)); if (!game.welcomed) { game.welcomed = true; audio.loadVoices().then(() => audio.announce('welcome')).catch(() => {}); } },
-      onSnap: (snap) => recorder.snapshot(snap, snap.recvAt),
       onInfo: (info) => {
         // P2P host: stay on the menu (the invite code is there) until the guest has joined, then enter the arena
         if (hostWaiting && info.players && info.players.length >= 2) { hostWaiting = false; $('menu').classList.add('hidden'); $('p2p-status').textContent = '相手と接続しました'; if (!noLock) input.lock(); audio.resume(); }
@@ -334,6 +300,7 @@ async function start(mode) {
     });
     transport.onclose = () => stop('接続が切れました');
     cg.join(mode.bot && !mode.spectate ? { bot: true, botSkill: botSkill() } : {}); // ClientGame.join sends the protocol version and retries until WELCOME
+    cg.sendLoaded(); // the arena is loaded and baked by now: lets the server release the start of the match
     ensureInput();
     // end screen controls -> intermission protocol
     hud.onVote = (v) => { if (cg) cg.sendVote(v); };
@@ -348,7 +315,7 @@ async function start(mode) {
     loop();
   } catch (e) { console.error(e); status('失敗しました: ' + e.message); running = false; }
 }
-// The Input object is created once (its document listeners live for the page) and shared by the live game and the demo player.
+// The Input object is created once (its document listeners live for the page) and used by the live game.
 function ensureInput() {
   const firstTime = !input;
   input = input || new Input(canvas, { sensitivity: settings.sens, bindings: settings.keys, requireLock: !noLock, keysAllowed: () => running && $('menu').classList.contains('hidden') && !hud.endVisible, onLockChange: (locked) => { $('click-to-play').classList.toggle('hidden', locked || !running || noLock || !$('menu').classList.contains('hidden') || hud.endVisible); }, onEscape: () => { if (running && !hud.endVisible) { $('menu').classList.remove('hidden'); $('click-to-play').classList.add('hidden'); status('一時停止中：「サーバーに接続」ボタンを押すと試合に戻ります'); } }, onScoreboard: (s) => hud.scoreboard(s, cg), currentWeapon: () => cg && cg.predicted ? cg.predicted.weapon : 0, hasWeapon: (w) => cg && cg.predicted ? (cg.predicted.weapons & (1 << w)) !== 0 : true });
@@ -358,22 +325,6 @@ function ensureInput() {
 }
 const connectHandler = $('btn-connect').onclick; // CONNECT starts a session; during one it resumes (menu closed, mouse captured)
 const resumeHandler = () => { if (running && cg) { $('menu').classList.add('hidden'); if (!noLock) input.lock(); input.onLockChange(input.locked); audio.resume(); } };
-// ---- demo playback: the recorded match through the same renderer / HUD / audio, no network (client/demoplayer.js) ----
-async function startDemo(demo) {
-  if (running) return;
-  status('リプレイを読み込み中...');
-  try {
-    audio.init(); audio.resume(); audio.setVolume(settings.vol); audio.announcerEnabled = settings.announcer !== false; audio.loadVoices().catch((err) => console.warn('[audio] voice pack', err)); audio.loadSamples().catch((err) => console.warn('[audio] sample pack', err));
-    const map = await loadArena(demo.map);
-    ensureInput();
-    running = true;
-    demoPlayer = new DemoPlayer(demo, { map, renderer, hud, audio, input, canvas, settings, onExit: () => stopDemo('demo closed') });
-    hud.show(); $('crosshair').classList.toggle('large', settings.bigCrosshair); $('menu').classList.add('hidden'); $('click-to-play').classList.add('hidden');
-    demoPlayer.start();
-    status('');
-  } catch (e) { console.error(e); status('リプレイの再生に失敗しました: ' + e.message); running = false; if (demoPlayer) { demoPlayer.stop(); demoPlayer = null; } }
-}
-function stopDemo(reason) { running = false; if (demoPlayer) demoPlayer.stop(); demoPlayer = null; hud.hide(); $('menu').classList.remove('hidden'); $('btn-connect').onclick = connectHandler; status(reason); }
 // Server-driven map / mode change (after a map vote): reload the renderer and HUD for the new map, rebuild the client
 // game, then report LOADED so the server can release the countdown. Snapshots that arrive meanwhile belong to the
 // new server game and are only applied once the client game matches it (setMap), which is why this is sequential.
@@ -388,7 +339,6 @@ async function changeMap(game, m) {
     if (cg !== game) return; // the session ended while the map was loading
     game.setMap(map, m.mode, m.rules);
     game.sendLoaded();
-    recorder.stop(); if (settings.recordDemos !== false) recorder.arm(DemoRecorder.headerFrom(game)); // a new match on the new map: a new demo
     spawnedAngles = false;
     if (input) input.onLockChange(input.locked); // the click-to-play overlay comes back if the end screen released the mouse
   } catch (e) { console.error('map change failed', e); stop('ステージの切り替えに失敗しました: ' + e.message); }
@@ -403,7 +353,7 @@ function handshake(transport, name, ident = {}, extra = {}) {
     const done = (v) => { transport.onmessage = prev; clearTimeout(t); resolve(v); };
     const t = setTimeout(() => done({ map: DEFAULT_MAP, mode: 'duel' }), 8000);
     transport.onmessage = (msg) => { if (msg && msg.t === MSG.WELCOME) done({ map: msg.map || DEFAULT_MAP, mode: msg.mode || 'duel' }); else if (msg && msg.t === MSG.KICK) done({ map: DEFAULT_MAP, mode: 'duel', kick: msg.reason || 'kicked' }); };
-    transport.send({ t: MSG.JOIN, name, v: PROTOCOL_VERSION, ...extra, ...(ident.skin ? { skin: ident.skin } : {}), ...(Number.isInteger(ident.color) ? { color: ident.color } : {}) });
+    transport.send({ t: MSG.JOIN, name, v: PROTOCOL_VERSION, ld: 1, ...extra, ...(ident.skin ? { skin: ident.skin } : {}), ...(Number.isInteger(ident.color) ? { color: ident.color } : {}) });
   });
 }
 // The room (or server) already has its two players: offer to watch the match or to practise against a bot instead.
@@ -420,7 +370,7 @@ function roomFull(mode, reason) {
 }
 function normalizeWs(u) { if (!u) return defaultServer(); if (!/^wss?:\/\//.test(u)) u = 'ws://' + u; return u; }
 // Re-entrant: closing a browser-hosted session fires the local link's onclose synchronously, which lands here again.
-function stop(reason) { if (!running && !cg && !host) return; running = false; specId = null; if (renderer) renderer.freeCamera = null; hud.spectating(null); recorder.stop(); hud.hide(); $('menu').classList.remove('hidden'); $('click-to-play').classList.add('hidden'); $('btn-connect').onclick = connectHandler; status(reason); const c = cg, h = host; cg = null; host = null; if (c) c.close(); if (h) h.close(); }
+function stop(reason) { if (!running && !cg && !host) return; running = false; specId = null; if (renderer) renderer.freeCamera = null; hud.spectating(null); hud.hide(); $('menu').classList.remove('hidden'); $('click-to-play').classList.add('hidden'); $('btn-connect').onclick = connectHandler; status(reason); const c = cg, h = host; cg = null; host = null; if (c) c.close(); if (h) h.close(); }
 
 function onEvent(e, predicted) {
   if (!cg) return;
@@ -462,7 +412,6 @@ function loop() {
     if (!cg.spectator) {
       // render the freshest mouse angles even between sim steps (lowest possible look latency)
       view.angles = [input.pitch, input.yaw, 0];
-      if (recorder.recording) recorder.view(cg.lastRenderTime ?? cg.renderTime(now), view, now); // the demo keeps what this frame shows
       spectate(view);
     }
     renderer.setZoom(!cg.spectator && input.active('zoom') && !view.dead);
@@ -516,6 +465,6 @@ function spectatorView() {
   return { origin: [...r.origin], viewHeight: r.snap.vh || 26, angles: [r.angles[0], r.angles[1], 0], velocity: r.snap.v || [0, 0, 0], ducked: false, ground: !!r.snap.g, dead: false, player: cg.game.players.get(r.id) };
 }
 
-function DEFAULT_SETTINGS() { return { name: 'プレイヤー', server: '', sens: 5, fov: 100, vol: 0.8, interp: 2, bigCrosshair: false, recordDemos: true, map: 'arena_duel', mode: 'duel', botSkill: 'normal', physics: 'vq3', skin: 'sarge', color: 5, keys: {} }; }
+function DEFAULT_SETTINGS() { return { name: 'プレイヤー', server: '', sens: 5, fov: 100, vol: 0.8, interp: 2, bigCrosshair: false, map: 'arena_duel', mode: 'duel', botSkill: 'normal', physics: 'vq3', skin: 'sarge', color: 5, keys: {} }; }
 function load() { try { return { ...DEFAULT_SETTINGS(), ...JSON.parse(localStorage.getItem('arena-settings') || '{}') }; } catch { return DEFAULT_SETTINGS(); } }
 function save() { try { localStorage.setItem('arena-settings', JSON.stringify(settings)); } catch {} }

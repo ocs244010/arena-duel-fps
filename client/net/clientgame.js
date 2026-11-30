@@ -46,7 +46,7 @@ export class ClientGame {
 
   // opts.bot: ask the server to add a practice bot (with opts.botSkill) when the match has room.
   join(opts = {}) {
-    const msg = { t: MSG.JOIN, name: this.name, v: PROTOCOL_VERSION };
+    const msg = { t: MSG.JOIN, name: this.name, v: PROTOCOL_VERSION, ld: 1 }; // ld: we send LOADED once the arena is ready
     if (this.skin) msg.skin = this.skin; if (this.color != null) msg.color = this.color;
     if (opts.bot) { msg.bot = true; msg.botSkill = opts.botSkill ?? 0.6; }
     if (this.spectator) msg.spectate = true;

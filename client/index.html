@@ -52,7 +52,6 @@
   <div id="weapons"></div>
   <div id="netgraph"><canvas id="ng-canvas" width="180" height="44"></canvas><div id="ng-text"><span id="ng-fps">0 fps</span><span id="ng-frame"></span><span id="ng-ping">0 ms</span><span id="ng-snap"></span></div></div>
 </div>
-<div id="demo-ui" class="hidden"></div>
 <div id="scoreboard" class="hidden"></div>
 <div id="endscreen" class="hidden">
   <div class="es-panel">
@@ -95,11 +94,6 @@
         <div class="row"><button id="btn-copy-link" class="hidden">招待リンクをコピー</button><button id="btn-copy-code" class="hidden">コードをコピー</button></div>
       </details>
     </details>
-    <details id="demos-panel"><summary>リプレイ</summary>
-      <div id="demos-list" class="demos"></div>
-      <div class="row"><button id="btn-demo-load">ファイルを読み込む</button><input id="demo-file" type="file" accept=".json,.gz,.json.gz,application/json,application/gzip" class="hidden"></div>
-      <div id="demos-status" class="blurb">直近10試合をこのブラウザに保存しています。ダウンロードして人に送ったり、ファイルを読み込んで見たりできます</div>
-    </details>
     <details id="settings"><summary>設定</summary>
       <div class="ident">
         <canvas id="skin-preview" width="96" height="128" title="相手から見たあなたのキャラ"></canvas>
@@ -112,8 +106,6 @@
       <label>視野角 <input id="fov" type="range" min="80" max="130" step="1" value="100"><span id="fov-v">100</span></label>
       <label>音量 <input id="vol" type="range" min="0" max="1" step="0.05" value="0.8"></label>
       <label><input id="opt-cshair" type="checkbox"> 照準を大きくする</label>
-      <label><input id="opt-demos" type="checkbox"> リプレイを記録 <span class="blurb">毎試合を「リプレイ」に保存（直近10試合）</span></label>
-      <label><input id="opt-announcer" type="checkbox"> 実況ボイス <span class="blurb">カウントダウン・メダル・リードの変化・残り時間（Q3風、音声は英語）</span></label>
       <label><input id="opt-interp" type="range" min="1" max="4" step="1" value="2"> 補間（スナップショット数）</label>
       <details id="keys-panel"><summary>キー設定</summary>
         <table id="keys"></table>

@@ -104,6 +104,10 @@ export class GameSession {
         c.color = Number.isInteger(msg.color) && msg.color >= 0 && msg.color < PLAYER_COLORS.length ? msg.color : null;
         c.joined = true;
         this.game.addPlayer(c.id, c.name, { skin: c.skin, color: c.color });
+        // a client that just joined may still be loading the arena (map + lighting bake). If it says it will report LOADED
+        // (msg.ld, sent by this game's browser client), hold the countdown until it does - exactly as after a map change -
+        // so the other player's match does not start without it. Clients that do not send ld are not waited for.
+        if (msg.ld) { this.pendingLoads.add(c.id); this.game.setHold(true); this.holdUntil = Math.max(this.holdUntil, this.game.time + LOAD_TIMEOUT_MS); }
         this.sendWelcome(c);
         this.log(`player ${c.id} "${c.name}" joined`);
         // bot fill: duel/arena top up to 2 players total; royale fills the whole lobby (maxClients) so practice

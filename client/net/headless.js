@@ -28,6 +28,7 @@ export async function connectHeadless({ url, map, name = 'headless', script = nu
   cg.onMapChange = (m) => { mapChanges.push(m); if (autoLoad) handle.load(m); };
   transport.onclose = () => { closed = true; };
   cg.join({ bot, botSkill });
+  cg.sendLoaded(); // like the browser client: the map is ready, so the server need not hold the countdown for us
   const t0 = performance.now();
   let acc = 0, last = 0, steps = 0;
   const yawState = { yaw: 0, pitch: 0 };

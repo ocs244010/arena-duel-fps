@@ -111,7 +111,7 @@ export class Hud {
     if (this.cache.arena !== arena) { this.cache.arena = arena; this.el.classList.toggle('arena', arena); }
     if (this.cache.royale !== royale) { this.cache.royale = royale; this.el.classList.toggle('royale', royale); if (!royale) $('zone-warn').classList.toggle('hidden', true); }
     let timerText = '', sub = '';
-    if (m.hold) timerText = '読み込み中';
+    if (m.hold) { timerText = '読み込み中'; sub = them ? '相手の読み込みを待っています' : ''; }
     else if (m.state === 'playing' && !arena && !royale) {
       const limit = cg.rules ? cg.rules.timelimit : 600000;
       const left = m.overtime ? 0 : Math.max(0, limit - (cg.serverTime() - m.startTime));
