@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Arena Duel</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23ffb347'/%3E%3Ccircle cx='8' cy='8' r='3' fill='%23111'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="client/style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="hud" class="hidden">
+  <div id="damage-flash"></div>
+  <div id="pickup-flash"></div>
+  <div id="dmg-dirs"><div class="dmg-dir"></div><div class="dmg-dir"></div><div class="dmg-dir"></div><div class="dmg-dir"></div></div>
+  <div id="crosshair"><div class="ch-dot"></div></div>
+  <div id="hitmarker"></div>
+  <div id="hud-top">
+    <div id="scores">
+      <div class="scorebox me"><span id="score-me" class="score">0</span><span id="name-me" class="pname"></span></div>
+      <div id="timer-box"><div id="timer">5:00</div><div id="timer-sub"></div></div>
+      <div class="scorebox them"><span id="score-them" class="score">0</span><span id="name-them" class="pname"></span></div>
+    </div>
+  </div>
+  <div id="zone-warn" class="hidden">安全地帯の外にいます</div>
+  <div id="spec-msg" class="hidden"></div>
+  <div id="obituary"></div>
+  <div id="item-timers"></div>
+  <div id="pickup-msg"></div>
+  <div id="center-msg"></div>
+  <div id="medal"><div class="medal-icon"></div><div class="medal-text"></div></div>
+  <div id="click-to-play" class="hidden"><span>クリックでプレイ</span><small>マウスで視点を操作 · Escでメニュー</small></div>
+  <div id="speedometer">0</div>
+  <!-- touch controls (phones/tablets): hidden unless <body class="touch"> - see client/touch.js -->
+  <div id="touch-look"></div>
+  <div id="touch-move"><div id="touch-move-knob"></div></div>
+  <div id="touch-buttons">
+    <button id="touch-crouch" class="touch-btn">しゃがむ</button>
+    <button id="touch-jump" class="touch-btn">ジャンプ</button>
+    <button id="touch-ads" class="touch-btn">構え</button>
+    <button id="touch-fire" class="touch-btn fire">撃つ</button>
+  </div>
+  <button id="touch-pause">☰</button>
+  <div id="hud-bottom">
+    <div class="stat ammo"><svg class="icon" viewBox="0 0 32 32"><path id="ammo-icon" d="M12 4h8v6l2 2v16H10V12l2-2z" fill="currentColor"/></svg><div class="col"><span id="ammo" class="value">∞</span><span id="wname" class="label">AK</span></div></div>
+    <div class="stat health"><svg class="icon" viewBox="0 0 32 32"><path d="M12 3h8v9h9v8h-9v9h-8v-9H3v-8h9z" fill="currentColor"/></svg><div class="col"><span id="hp" class="value">100</span><span class="label">体力</span></div></div>
+    <div class="stat armor" style="display:none"><svg class="icon" viewBox="0 0 32 32"><path d="M16 2l12 4v10c0 8-5 13-12 16C9 29 4 24 4 16V6z" fill="currentColor"/></svg><div class="col"><span id="ar" class="value">0</span><span class="label">アーマー</span></div></div>
+  </div>
+  <div id="weapons"></div>
+  <div id="netgraph"><canvas id="ng-canvas" width="180" height="44"></canvas><div id="ng-text"><span id="ng-fps">0 fps</span><span id="ng-frame"></span><span id="ng-ping">0 ms</span><span id="ng-snap"></span></div></div>
+</div>
+<div id="demo-ui" class="hidden"></div>
+<div id="scoreboard" class="hidden"></div>
+<div id="endscreen" class="hidden">
+  <div class="es-panel">
+    <div id="es-banner">試合終了</div>
+    <div id="es-sub"></div>
+    <div class="es-tablewrap"><table id="es-table"></table></div>
+    <div class="es-next">
+      <div class="es-row">
+        <label>次のステージ <select id="es-map"></select></label>
+        <label>モード <select id="es-mode"><option value="duel">デュエル</option><option value="arena">アリーナ</option></select></label>
+        <button id="es-rematch" class="primary">再戦</button>
+        <button id="es-leave">退出</button>
+      </div>
+      <div id="es-votes"></div>
+      <div id="es-auto"></div>
+    </div>
+  </div>
+</div>
+<div id="menu">
+  <div class="panel">
+    <h1>ARENA DUEL</h1>
+    <p class="sub">Quake III風の1対1 · 60Hzサーバー判定 · ラグ補正付きの射撃判定</p>
+    <label>名前 <input id="name" maxlength="24" value=""></label>
+    <label>サーバー <input id="server" value=""></label>
+    <label>ステージ <select id="map"></select><span id="map-blurb" class="blurb"></span></label>
+    <label>モード <select id="mode"><option value="duel">デュエル</option><option value="arena">アリーナ</option></select><span id="mode-blurb" class="blurb"></span></label>
+    <label>動き <select id="physics"><option value="vq3">VQ3</option><option value="cpm">CPM</option></select><span id="physics-blurb" class="blurb"></span></label>
+    <label>ボット <select id="bot-skill"><option value="easy">かんたん</option><option value="normal">ふつう</option><option value="hard">むずかしい</option><option value="pro">プロ</option></select><span class="blurb">練習相手の強さ（反応速度・狙いの正確さ・回避）</span></label>
+    <div class="row">
+      <button id="btn-connect" class="primary">サーバーに接続</button>
+      <button id="btn-practice">ボットと練習</button>
+    </div>
+    <details id="p2p-panel"><summary>ルームコードで直接対戦（サーバー不要）</summary>
+      <div class="row"><button id="btn-host">部屋を作る</button><input id="room" placeholder="ルームコード" maxlength="12" autocapitalize="characters" spellcheck="false"><button id="btn-join">参加</button></div>
+      <div id="room-box" class="hidden">ルームコード <b id="room-code"></b> <button id="btn-copy-room">コードをコピー</button><button id="btn-copy-room-link">リンクをコピー</button></div>
+      <div id="p2p-status"></div>
+      <details><summary>手動で接続（ルームコードでつながらないとき）</summary>
+        <div class="row"><button id="btn-host-manual">手動で部屋を作る</button><button id="btn-join-manual">コードで参加</button></div>
+        <textarea id="p2p-code" placeholder="招待コード / 返答コード" rows="3"></textarea>
+        <div class="row"><button id="btn-copy-link" class="hidden">招待リンクをコピー</button><button id="btn-copy-code" class="hidden">コードをコピー</button></div>
+      </details>
+    </details>
+    <details id="demos-panel"><summary>リプレイ</summary>
+      <div id="demos-list" class="demos"></div>
+      <div class="row"><button id="btn-demo-load">ファイルを読み込む</button><input id="demo-file" type="file" accept=".json,.gz,.json.gz,application/json,application/gzip" class="hidden"></div>
+      <div id="demos-status" class="blurb">直近10試合をこのブラウザに保存しています。ダウンロードして人に送ったり、ファイルを読み込んで見たりできます</div>
+    </details>
+    <details id="settings"><summary>設定</summary>
+      <div class="ident">
+        <canvas id="skin-preview" width="96" height="128" title="相手から見たあなたのキャラ"></canvas>
+        <div class="ident-col">
+          <label>見た目 <select id="skin"></select><span id="skin-blurb" class="blurb"></span></label>
+          <label>色 <span id="colors" class="palette"></span><span id="color-name" class="blurb"></span></label>
+        </div>
+      </div>
+      <label>マウス感度 <input id="sens" type="range" min="1" max="20" step="0.5" value="5"><span id="sens-v">5</span></label>
+      <label>視野角 <input id="fov" type="range" min="80" max="130" step="1" value="100"><span id="fov-v">100</span></label>
+      <label>音量 <input id="vol" type="range" min="0" max="1" step="0.05" value="0.8"></label>
+      <label><input id="opt-cshair" type="checkbox"> 照準を大きくする</label>
+      <label><input id="opt-demos" type="checkbox"> リプレイを記録 <span class="blurb">毎試合を「リプレイ」に保存（直近10試合）</span></label>
+      <label><input id="opt-announcer" type="checkbox"> 実況ボイス <span class="blurb">カウントダウン・メダル・リードの変化・残り時間（Q3風、音声は英語）</span></label>
+      <label><input id="opt-interp" type="range" min="1" max="4" step="1" value="2"> 補間（スナップショット数）</label>
+      <details id="keys-panel"><summary>キー設定</summary>
+        <table id="keys"></table>
+        <div class="row"><button id="keys-reset">初期設定に戻す</button></div>
+        <div id="keys-hint" class="blurb">変えたい操作をクリックして、キーかマウスボタンを押してください（Escで取り消し）</div>
+      </details>
+    </details>
+    <p id="help" class="help">WASD 移動 · SPACE ジャンプ · 左CTRL しゃがむ · 左クリック 撃つ · 右クリック 構える · 1-4 / ホイール 武器 · TAB スコア · Esc メニュー</p>
+    <div id="full-panel" class="hidden"><p id="full-text"></p><div class="row"><button id="btn-full-watch" class="primary">観戦する</button><button id="btn-full-practice">ボットと練習</button></div></div>
+    <div id="menu-status"></div>
+  </div>
+</div>
+<script src="vendor/peerjs/peerjs.min.js"></script>
+<script type="module" src="client/main.js"></script>
+</body>
+</html>
