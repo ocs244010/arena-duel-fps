@@ -205,3 +205,21 @@ body.touch #help, body.touch #keys-panel { display: none; }
    now occupy - lift them clear of the touch controls. */
 body.touch #hud-bottom { bottom: 168px; gap: 34px; }
 body.touch #weapons { bottom: 260px; }
+
+/* skin paint editor (client/skinpaint.js): the 3D view fills the screen, tools in a side panel */
+#paint-editor { position: fixed; inset: 0; z-index: 50; display: flex; background: #10141e; }
+#pe-canvas { flex: 1; min-width: 0; height: 100%; display: block; cursor: crosshair; touch-action: none; }
+.pe-side { width: 300px; flex: 0 0 300px; background: rgba(12,16,26,0.98); border-left: 1px solid #2c3648; padding: 18px 18px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.pe-side h2 { margin: 0; font-size: 17px; letter-spacing: 2px; }
+.pe-label { font-size: 11px; opacity: 0.6; letter-spacing: 2px; margin-bottom: 6px; }
+.pe-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+.pe-tools button { flex: 1 1 auto; padding: 8px 6px; font-size: 12px; letter-spacing: 1px; }
+.pe-tools button.on { background: #3a4a6e; border-color: var(--accent); }
+.pe-row { display: flex; align-items: center; gap: 8px; font-size: 12px; margin: 8px 0 0; }
+.pe-row input[type=range] { flex: 1; }
+.pe-row input[type=color] { width: 44px; height: 28px; border: 1px solid #3a4560; background: #0a0d14; padding: 1px; border-radius: 4px; }
+#pe-palette .sw { width: 22px; height: 22px; box-shadow: none; border-color: #3a4560; opacity: 1; }
+#pe-palette .sw.on { border-color: #fff; }
+.pe-help { font-size: 11px; line-height: 1.6; opacity: 0.6; margin: 0; }
+#pe-status { font-size: 12px; color: var(--accent); min-height: 16px; }
+.pe-end { margin-top: auto; }

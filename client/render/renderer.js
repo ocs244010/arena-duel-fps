@@ -349,6 +349,7 @@ export class Renderer {
     for (const [id, r] of cg.remote) {
       seen.add(id);
       const pm = this.ensurePlayer(id, r);
+      if (cg.paints) pm.setPaint(cg.paints.get(id) || null);
       const down = traceBox(cg.game.world, r.origin, [r.origin[0], r.origin[1], r.origin[2] - 1024], [-8, -8, -24], [8, 8, 0], null, { skipFlags: 4 });
       pm.update(r.origin, r.angles, r, now, dt, down.fraction < 1 ? down.endpos[2] - 24 : undefined);
     }

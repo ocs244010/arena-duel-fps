@@ -9,7 +9,7 @@
 import { Game, MAX_CMD_QUEUE as GAME_MAX_CMD_QUEUE } from './game.js';
 import { Bot } from './bot.js';
 import { TICK_MS, TICK_RATE, PLAYER_SKINS, PLAYER_COLORS, defaultMaxClients } from './constants.js';
-import { PROTOCOL_VERSION, MSG, compactSnapshot } from './protocol.js';
+import { PROTOCOL_VERSION, MSG, compactSnapshot, validPaint } from './protocol.js';
 import { loadMap as defaultLoadMap } from './map.js';
 import { MAPS } from '../maps/index.js';
 
@@ -70,6 +70,8 @@ export class GameSession {
   info() {
     return { name: 'arena-duel', version: PROTOCOL_VERSION, map: this.map.name, mode: this.opts.mode, players: [...this.game.players.values()].map((p) => ({ name: p.name, bot: p.isBot, frags: p.frags })), spectators: [...this.clients.values()].filter((c) => c.spectator).length, tick: TICK_RATE, snapRate: TICK_RATE / this.snapEvery, match: this.game.match.state };
   }
+  // every other player's paint, for a client that just joined or started watching
+  sendPaints(c) { for (const o of this.clients.values()) if (o !== c && o.joined && o.paint) this.send(c, { t: MSG.PAINT, id: o.id, s: o.paint.s, d: o.paint.d }); }
   sendWelcome(c) { this.send(c, { t: MSG.WELCOME, id: c.id, spectator: !!c.spectator, map: this.map.name, mode: this.opts.mode, tick: this.game.tick, time: this.game.time, snapRate: TICK_RATE / this.snapEvery, rules: this.game.rules, lagComp: this.opts.lagComp, maps: this.opts.maps }); }
   broadcastInfo() { const info = this.info(); for (const c of this.clients.values()) this.send(c, { t: MSG.INFO, info }); }
 
@@ -88,7 +90,7 @@ export class GameSession {
           const watching = [...this.clients.values()].filter((x) => x.spectator).length;
           if (watching >= MAX_SPECTATORS) { this.send(c, { t: MSG.KICK, reason: 'spectators full' }); setTimeout(() => c.link.close(), 500); return; }
           c.spectator = true; c.name = String(msg.name || `観戦者${c.id}`).slice(0, 24);
-          this.sendWelcome(c); this.send(c, { t: MSG.INFO, info: this.info() });
+          this.sendWelcome(c); this.send(c, { t: MSG.INFO, info: this.info() }); this.sendPaints(c);
           this.log(`spectator ${c.id} "${c.name}" joined`);
           return;
         }
@@ -108,7 +110,7 @@ export class GameSession {
         // (msg.ld, sent by this game's browser client), hold the countdown until it does - exactly as after a map change -
         // so the other player's match does not start without it. Clients that do not send ld are not waited for.
         if (msg.ld) { this.pendingLoads.add(c.id); this.game.setHold(true); this.holdUntil = Math.max(this.holdUntil, this.game.time + LOAD_TIMEOUT_MS); }
-        this.sendWelcome(c);
+        this.sendWelcome(c); this.sendPaints(c);
         this.log(`player ${c.id} "${c.name}" joined`);
         // bot fill: duel/arena top up to 2 players total; royale fills the whole lobby (maxClients) so practice
         // matches have real elimination pressure instead of a single opponent.
@@ -163,6 +165,13 @@ export class GameSession {
         c.ready = msg.ready !== false;
         this.broadcastVotes();
         this.checkAllReady();
+        break;
+      }
+      case MSG.PAINT: {
+        if (!c.joined || !validPaint(msg.s, msg.d, PLAYER_SKINS)) return;
+        const now = Date.now(); if (c.paintAt != null && now - c.paintAt < 1000) return; c.paintAt = now; // at most one a second
+        c.paint = msg.d ? { s: msg.s, d: msg.d } : null;
+        for (const o of this.clients.values()) if (o !== c && (o.joined || o.spectator)) this.send(o, { t: MSG.PAINT, id: c.id, s: msg.s, d: msg.d });
         break;
       }
       case MSG.LOADED: {

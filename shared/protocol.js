@@ -9,7 +9,14 @@ export const PORT = 27960;
 export const MSG = {
   JOIN: 'join', WELCOME: 'welcome', CMD: 'cmd', SNAP: 'snap', PING: 'ping', PONG: 'pong', CHAT: 'chat', KICK: 'kick', INFO: 'info',
   VOTE: 'vote', REMATCH: 'rematch', LOADED: 'loaded', VOTES: 'votes', MAPCHANGE: 'mapchange',
+  // PAINT: the player's own drawing over their skin. Client -> server { s: skin, d: image data URL | '' }; the server
+  // relays it to everyone else as { id, s, d } (and hands every earlier one to a client that joins later).
+  PAINT: 'paint',
 };
+export const PAINT_MAX_CHARS = 60000; // one DataChannel message must stay well under the browsers' size limit
+export function validPaint(s, d, skins) {
+  return skins.includes(s) && typeof d === 'string' && d.length <= PAINT_MAX_CHARS && (d === '' || /^data:image\/(png|webp);base64,[A-Za-z0-9+/=]+$/.test(d));
+}
 
 export function encode(msg) { return JSON.stringify(msg); }
 export function decode(str) { try { return JSON.parse(str); } catch { return null; } }

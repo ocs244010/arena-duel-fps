@@ -87,6 +87,78 @@ function skinTextures(name) {
   });
   return (SKIN_TEX[name] = { armor, emissive, plate, suit });
 }
+// ---------- player paint (the player's own drawing over the skin) ----------
+// Every paintable part (armour / plate / undersuit / flesh, not the glowing visor parts) gets a second UV set, `paintUv`,
+// into one PAINT_SIZE x PAINT_SIZE atlas: each part's triangles are grouped by their dominant axis and projected onto
+// that axis plane (a convex part never overlaps itself that way), and the charts are shelf-packed at the largest uniform
+// texel density that fits. The layout depends only on the skin's geometry, so every client computes the same atlas
+// and a drawing made in the editor (client/skinpaint.js) lands on the same spots for the opponent. The paint is an RGBA
+// overlay: alpha 0 leaves the skin as it is.
+export const PAINT_SIZE = 512;
+let blankPaint = null;
+const blankPaintTex = () => { if (!blankPaint) { blankPaint = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1); blankPaint.needsUpdate = true; } return blankPaint; };
+function makePaintable(mat, tex = null) {
+  mat.userData.paintU = { value: tex || blankPaintTex() };
+  mat.customProgramCacheKey = () => 'paintable';
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.paintMap = mat.userData.paintU;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 paintUv;\nvarying vec2 vPaintUv;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvPaintUv = paintUv;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D paintMap;\nvarying vec2 vPaintUv;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\n{ vec4 pc = texture2D( paintMap, vPaintUv ); diffuseColor.rgb = mix( diffuseColor.rgb, pc.rgb, pc.a ); }');
+  };
+  return mat;
+}
+const PAINT_ROLES = ['armor', 'plate', 'suit', 'flesh'];
+// a paint texture from an image / canvas: crisp texels (pixel-art look), no mipmaps (the atlas charts are packed tight)
+export function paintTexture(src, Kind = THREE.Texture) {
+  const t = new Kind(src); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true; return t;
+}
+// Pack the paint atlas for a dressed skeleton: sets `paintUv` on every part geometry and returns the chart rects.
+function layoutPaint(parts) {
+  const S = PAINT_SIZE, charts = [];
+  parts.forEach((g, part) => {
+    const p = g.attributes.position.array, groups = [[], [], [], [], [], []];
+    for (let t = 0; t < p.length / 9; t++) {
+      const i = t * 9, ax = p[i + 3] - p[i], ay = p[i + 4] - p[i + 1], az = p[i + 5] - p[i + 2], bx_ = p[i + 6] - p[i], by = p[i + 7] - p[i + 1], bz = p[i + 8] - p[i + 2];
+      const n = [ay * bz - az * by, az * bx_ - ax * bz, ax * by - ay * bx_], a = [0, 1, 2].reduce((m, k) => (Math.abs(n[k]) > Math.abs(n[m]) ? k : m), 0);
+      groups[a * 2 + (n[a] < 0 ? 1 : 0)].push(t);
+    }
+    groups.forEach((tris, k) => {
+      if (!tris.length) return;
+      const axis = k >> 1, ua = axis === 0 ? 1 : 0, va = axis === 2 ? 1 : 2;
+      let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+      for (const t of tris) for (let j = 0; j < 3; j++) { const i = t * 9 + j * 3, u = p[i + ua], v = p[i + va]; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+      charts.push({ g, part, tris, ua, va, u0, u1, v0, v1 });
+    });
+  });
+  const pack = (D, commit) => {
+    let x = 0, y = 0, rowH = 0;
+    const order = charts.map((c, i) => i).sort((a, b) => (charts[b].v1 - charts[b].v0) - (charts[a].v1 - charts[a].v0) || a - b);
+    for (const i of order) {
+      const c = charts[i], w = Math.ceil((c.u1 - c.u0) * D) + 2, h = Math.ceil((c.v1 - c.v0) * D) + 2;
+      if (w > S) return false;
+      if (x + w > S) { x = 0; y += rowH; rowH = 0; }
+      if (y + h > S) return false;
+      if (commit) { c.x = x; c.y = y; c.w = w; c.h = h; }
+      x += w; rowH = Math.max(rowH, h);
+    }
+    return true;
+  };
+  let lo = 0.25, hi = 8;
+  for (let i = 0; i < 18; i++) { const mid = (lo + hi) / 2; if (pack(mid, false)) lo = mid; else hi = mid; }
+  pack(lo, true);
+  for (const c of charts) {
+    const p = c.g.attributes.position.array, uv = c.g.attributes.paintUv.array;
+    for (const t of c.tris) for (let j = 0; j < 3; j++) {
+      const vi = t * 3 + j, i = vi * 3;
+      const X = c.x + 1 + (p[i + c.ua] - c.u0) * lo, Y = c.y + 1 + (c.v1 - p[i + c.va]) * lo;
+      uv[vi * 2] = X / S; uv[vi * 2 + 1] = 1 - Y / S;
+    }
+  }
+  return { density: lo, charts: charts.map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h, part: c.part })) };
+}
+
 const SKIN_MATS = {};
 // Materials per (skin, team colour): the same program set for every combination (map / map + emissiveMap), so a
 // new skin joining mid-match never compiles a shader.
@@ -103,6 +175,7 @@ export function skinMaterials(name, color) {
     flesh: new THREE.MeshStandardMaterial({ color: new THREE.Color(...sk.flesh), lightMap: ambientLightMap(), lightMapIntensity: MODEL_AMBIENT, roughness: 0.75, metalness: 0.0 }),
     visor: new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.3) }),
   };
+  for (const r of PAINT_ROLES) makePaintable(m[r]);
   return (SKIN_MATS[key] = m);
 }
 
@@ -159,8 +232,8 @@ function mergeBone(g) {
   const byMat = new Map();
   for (const m of [...g.children]) {
     if (!m.isMesh || !m.userData.deco) continue;
-    m.updateMatrix();
-    const geo = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(m.matrix);
+    let geo = m.userData.baked;
+    if (!geo) { m.updateMatrix(); geo = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(m.matrix); }
     if (!byMat.has(m.material)) byMat.set(m.material, { role: m.userData.role, geos: [] });
     byMat.get(m.material).geos.push(geo); g.remove(m);
   }
@@ -179,6 +252,7 @@ export class PlayerModel {
     this.scene = scene; this.color = color; this.id = id;
     this.defaultSkin = this.skin = SKINS[name] ? name : skinFor(name, id); // a player named after a skin gets it
     this.defaultColor = color;
+    this.paintTex = null; this.paintSkin = null; this.paintMats = null; this.paintSrc = null;
     this.mats = skinMaterials(this.skin, color);
     this.root = new THREE.Group();
     // ---- skeleton: legs + pelvis (turn toward the movement direction) ----
@@ -272,7 +346,48 @@ export class PlayerModel {
       mesh(this.head, helmetCap(5.9), M.armor, -0.4, 0, 0.4, 1, 1, 0.9); mesh(this.head, helmetSkirt(5.9), M.armor, -0.4, 0, 0.4, 1, 1, 0.9);
       mesh(this.head, bx(1.6, 7.2, 1.6), M.visor, 4.6, 0, 1.4); mesh(this.head, bx(2, 6, 1.6), M.plate, 4.3, 0, -0.2); mesh(this.head, bx(2.2, 5.6, 2.2), M.plate, 3.6, 0, -3.4); // visor slit, brow, chin guard
     }
+    // paint atlas: every part baked into its bone's space with a `paintUv` set, then merged as before
+    const parts = [];
+    for (const b of this.bones) for (const m of b.children) if (m.isMesh && m.userData.deco) {
+      m.updateMatrix();
+      const g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(m.matrix);
+      g.setAttribute('paintUv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      m.userData.baked = g;
+      if (m.userData.role !== 'visor') parts.push(g);
+    }
+    this.paintLayout = layoutPaint(parts);
     for (const b of this.bones) mergeBone(b);
+  }
+  // ---- paint ----
+  // The materials for (skin, colour): the shared cached set, or this model's own clones carrying its paint texture
+  // (same programs: the paint patch has one cache key, only the paintMap uniform differs).
+  matsFor(skin, color) {
+    const base = skinMaterials(skin, color);
+    if (!this.paintTex || this.paintSkin !== skin) return base;
+    const key = skin + ':' + color;
+    if (this.paintMats && this.paintMats.key === key) return this.paintMats.m;
+    this.disposePaintMats();
+    const m = { ...base };
+    for (const r of PAINT_ROLES) m[r] = makePaintable(base[r].clone(), this.paintTex);
+    this.paintMats = { key, m };
+    return m;
+  }
+  disposePaintMats() { if (this.paintMats) { for (const r of PAINT_ROLES) this.paintMats.m[r].dispose(); this.paintMats = null; } }
+  applyMats() { const M = this.mats = this.matsFor(this.skin, this.color); this.root.traverse((o) => { const r = o.userData && o.userData.role; if (r && M[r] && o.isMesh) o.material = M[r]; }); }
+  // Use a texture as this model's paint (null: none). `skin` is the skin it was drawn for (the atlas differs per skin).
+  setPaintTexture(tex, skin) {
+    if (this.paintTex && this.paintTex !== tex && this.ownPaintTex) this.paintTex.dispose();
+    this.paintTex = tex; this.paintSkin = skin; this.ownPaintTex = false;
+    this.disposePaintMats(); this.applyMats();
+  }
+  // A remote player's paint ({ s: skin, d: image data URL } from MSG.PAINT, or null). Cheap to call every frame.
+  setPaint(src) {
+    if (src === this.paintSrc) return;
+    this.paintSrc = src;
+    if (!src || !src.d) { this.setPaintTexture(null, null); return; }
+    const img = new Image();
+    img.onload = () => { if (this.paintSrc !== src || this.disposed) return; this.setPaintTexture(paintTexture(img), src.s); this.ownPaintTex = true; };
+    img.src = src.d;
   }
   // Swap to another (skin, colour): a new skin re-dresses the skeleton, a new colour only swaps every part's
   // material for the one of its role from the cached set for that combination (same shader programs, no compile).
@@ -281,9 +396,9 @@ export class PlayerModel {
     if (skin === this.skin && color === this.color) return;
     const redress = skin !== this.skin;
     this.skin = skin; this.color = color;
-    const M = this.mats = skinMaterials(skin, color);
+    this.mats = this.matsFor(skin, color);
     if (redress) this.dress(skin);
-    else this.root.traverse((o) => { const r = o.userData && o.userData.role; if (r && M[r]) o.material = M[r]; });
+    else this.applyMats();
   }
   // events for this player (renderer.event forwards FIRE / PAIN / LAND / JUMP / DEATH by id)
   event(e, now) {
@@ -416,5 +531,5 @@ export class PlayerModel {
     if (wm && wm.userData.blur) { this.bladeSpin = 0; wm.userData.blur.visible = false; }
     if (wm && wm.userData.arc) wm.userData.arc.visible = false;
   }
-  dispose() { this.scene.remove(this.root); this.scene.remove(this.shadow); this.shadow.material.dispose(); for (const b of this.bones) for (const m of b.children) if (m.isMesh && m.userData.deco) m.geometry.dispose(); }
+  dispose() { this.disposed = true; this.disposePaintMats(); if (this.paintTex && this.ownPaintTex) this.paintTex.dispose(); this.scene.remove(this.root); this.scene.remove(this.shadow); this.shadow.material.dispose(); for (const b of this.bones) for (const m of b.children) if (m.isMesh && m.userData.deco) m.geometry.dispose(); }
 }

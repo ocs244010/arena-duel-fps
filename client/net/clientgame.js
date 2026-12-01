@@ -42,6 +42,8 @@ export class ClientGame {
     this.snapClock = []; this._snapClockDirty = true; this._snapClockSorted = [];
     transport.onmessage = (m) => this.handle(m);
     this.remote = new Map(); // id -> { origin, angles, velocity, ... } interpolated
+    this.paint = opts.paint || null;  // our own drawing { s: skin, d: data URL }, sent once the server has welcomed us
+    this.paints = new Map();          // id -> { s, d }: the other players' drawings (MSG.PAINT)
   }
 
   // opts.bot: ask the server to add a practice bot (with opts.botSkill) when the match has room.
@@ -60,6 +62,7 @@ export class ClientGame {
   // ---- intermission (end screen) ----
   sendVote(v) { this.transport.send({ t: MSG.VOTE, ...(v.map != null ? { map: v.map } : {}), ...(v.mode != null ? { mode: v.mode } : {}) }); }
   sendReady(ready = true) { this.transport.send({ t: MSG.REMATCH, ready: !!ready }); }
+  sendPaint(p) { this.paint = p; this.paintSent = true; this.transport.send({ t: MSG.PAINT, s: p.s, d: p.d }); }
   sendLoaded() { this.transport.send({ t: MSG.LOADED, map: this.mapName }); }
 
   // Rebuild the local game for a new map / mode (after MAPCHANGE). Prediction, interpolation buffers and the clock
@@ -100,8 +103,10 @@ export class ClientGame {
         if (m.maps) this.maps = m.maps;
         if (m.mode && m.mode !== this.game.mode) { this.game.mode = m.mode; this.game.rules = { ...MATCH[m.mode], ...(m.rules || {}) }; this.game.match = newMatchState(m.mode); }
         else if (m.rules) this.game.rules = { ...this.game.rules, ...m.rules };
+        if (this.paint && !this.spectator && !this.paintSent) { this.paintSent = true; this.transport.send({ t: MSG.PAINT, s: this.paint.s, d: this.paint.d }); }
         this.onWelcome(m);
         break;
+      case MSG.PAINT: if (Number.isInteger(m.id) && typeof m.d === 'string') this.paints.set(m.id, m.d ? { s: m.s, d: m.d } : null); break;
       case MSG.VOTES: this.votes = m; this.onVotes(m); break;
       case MSG.MAPCHANGE: this.votes = null; this.awaitingMap = m.map; this.onMapChange(m); break; // snapshots of the new server game wait for setMap()
       case MSG.PONG: {

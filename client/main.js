@@ -13,6 +13,7 @@ import { isTouchDevice, setupTouchControls } from './touch.js';
 import { Hud } from './hud.js';
 import { Renderer } from './render/renderer.js';
 import { SKIN_PALETTE } from './render/playermodel.js';
+import { openPaintEditor, loadPaint } from './skinpaint.js';
 import { AudioEngine } from './audio/audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -68,7 +69,13 @@ function refreshIdentity() {
   [...$('colors').children].forEach((d, i) => d.classList.toggle('on', i === settings.color));
   $('color-name').textContent = COLOR_JA[PLAYER_COLORS[settings.color].name] || PLAYER_COLORS[settings.color].name;
   drawSkinPreview($('skin-preview'), settings.skin, PLAYER_COLORS[settings.color].hex);
+  $('paint-note').textContent = loadPaint(settings.skin) ? `「${SKIN_JA[settings.skin]}」に描いた絵があります` : '';
 }
+// paint editor: draw on the chosen skin; a save during a match is sent to the others right away
+$('btn-paint').onclick = () => openPaintEditor({ skin: settings.skin, skinName: SKIN_JA[settings.skin], color: PLAYER_COLORS[settings.color].hex, onClose: (saved) => {
+  refreshIdentity();
+  if (saved && cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
+} });
 // Menu preview: a small 2D figure in the skin's palette (armour / plate / undersuit / flesh) with the chosen colour
 // on the visor and the chest stripe, the same parts the third-person model lights up.
 function drawSkinPreview(canvas, skin, colorHex) {
@@ -294,7 +301,7 @@ async function start(mode) {
     }
     const map = await loadArena(mapName);
     let hostWaiting = mode.kind === 'host' || mode.kind === 'host-room';
-    const game = cg = new ClientGame(map, transport, { mode: gameMode, name: settings.name, skin: ident.skin, color: ident.color, interpSnaps: settings.interp, onEvent: onEvent, onKick: (r) => { if (r === 'server full' || r === 'spectators full') { stop(''); roomFull(mode, r); } else stop('切断されました: ' + (KICK_JA[r] || r)); }, spectator: !!mode.spectate,
+    const game = cg = new ClientGame(map, transport, { mode: gameMode, name: settings.name, skin: ident.skin, color: ident.color, interpSnaps: settings.interp, paint: mode.spectate ? null : loadPaint(ident.skin || settings.skin), onEvent: onEvent, onKick: (r) => { if (r === 'server full' || r === 'spectators full') { stop(''); roomFull(mode, r); } else stop('切断されました: ' + (KICK_JA[r] || r)); }, spectator: !!mode.spectate,
       onInfo: (info) => {
         // P2P host: stay on the menu (the invite code is there) until the guest has joined, then enter the arena
         if (hostWaiting && info.players && info.players.length >= 2) { hostWaiting = false; $('menu').classList.add('hidden'); $('p2p-status').textContent = '相手と接続しました'; if (!noLock) input.lock(); audio.resume(); }

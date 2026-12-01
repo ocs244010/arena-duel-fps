@@ -101,6 +101,8 @@
         <div class="ident-col">
           <label>見た目 <select id="skin"></select><span id="skin-blurb" class="blurb"></span></label>
           <label>色 <span id="colors" class="palette"></span><span id="color-name" class="blurb"></span></label>
+          <div class="row"><button id="btn-paint">キャラに絵を描く</button></div>
+          <span id="paint-note" class="blurb"></span>
         </div>
       </div>
       <label>マウス感度 <input id="sens" type="range" min="1" max="20" step="0.5" value="5"><span id="sens-v">5</span></label>
@@ -119,6 +121,29 @@
     <p id="help" class="help">WASD 移動 · SPACE ジャンプ · 左CTRL しゃがむ · 左クリック 撃つ · 右クリック 構える · 1-4 / ホイール 武器 · TAB スコア · Esc メニュー</p>
     <div id="full-panel" class="hidden"><p id="full-text"></p><div class="row"><button id="btn-full-watch" class="primary">観戦する</button><button id="btn-full-practice">ボットと練習</button></div></div>
     <div id="menu-status"></div>
+  </div>
+</div>
+<div id="paint-editor" class="hidden">
+  <canvas id="pe-canvas"></canvas>
+  <div class="pe-side">
+    <h2 id="pe-title">キャラに絵を描く</h2>
+    <div class="pe-group"><div class="pe-label">道具</div>
+      <div class="pe-tools"><button data-tool="pen">ペン</button><button data-tool="eraser">消しゴム</button><button data-tool="fill">パーツ塗り</button><button data-tool="pick">スポイト</button></div>
+    </div>
+    <div class="pe-group"><div class="pe-label">色</div>
+      <div id="pe-palette" class="palette"></div>
+      <label class="pe-row">自由な色 <input id="pe-color" type="color" value="#d02a2a"></label>
+    </div>
+    <div class="pe-group"><label class="pe-row">ブラシの太さ <input id="pe-size" type="range" min="0.3" max="6" step="0.1"> <span id="pe-size-v"></span></label>
+      <label class="pe-row"><input id="pe-mirror" type="checkbox"> 左右対称に描く</label>
+    </div>
+    <div class="pe-group"><div class="pe-label">向き</div>
+      <div class="pe-tools"><button data-view="front">前</button><button data-view="back">後ろ</button><button data-view="left">左</button><button data-view="right">右</button></div>
+    </div>
+    <div class="pe-tools"><button id="pe-undo">元に戻す</button><button id="pe-clear">全部消す</button></div>
+    <p class="pe-help">左ドラッグで描く ・ 右ドラッグで回転 ・ ホイールで拡大縮小 ・ Ctrl+Zで元に戻す<br>パーツ塗り: クリックした部品（腕・胸など）をまるごと塗る<br>描いた絵は見た目ごとに保存され、対戦相手と観戦者にも見えます</p>
+    <div id="pe-status"></div>
+    <div class="pe-tools pe-end"><button id="pe-save" class="primary">保存して閉じる</button><button id="pe-cancel">閉じる</button></div>
   </div>
 </div>
 <script src="vendor/peerjs/peerjs.min.js"></script>

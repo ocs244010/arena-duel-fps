@@ -1,0 +1,49 @@
+// Player paint relay (MSG.PAINT): a joined player's drawing goes to everyone else, a later joiner (or spectator) gets
+// the earlier drawings, and anything that is not a small PNG/WebP data URL for a known skin is dropped.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { GameSession, loopbackPair } from '../shared/session.js';
+import { loadMap } from '../shared/map.js';
+import { PROTOCOL_VERSION, MSG, PAINT_MAX_CHARS, validPaint } from '../shared/protocol.js';
+import { PLAYER_SKINS } from '../shared/constants.js';
+
+const tick = () => new Promise((r) => setTimeout(r, 5));
+function client(s, name, extra = {}) {
+  const [a, b] = loopbackPair(); const got = [];
+  a.onmessage = (m) => got.push(m);
+  s.attach(b, { addr: name });
+  a.send({ t: MSG.JOIN, name, v: PROTOCOL_VERSION, ...extra });
+  return { send: (m) => a.send(m), got, paints: () => got.filter((m) => m.t === MSG.PAINT) };
+}
+const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+
+test('validPaint accepts small png/webp data URLs for a known skin only', () => {
+  assert.ok(validPaint('sarge', PNG, PLAYER_SKINS));
+  assert.ok(validPaint('visor', 'data:image/webp;base64,UklGRg==', PLAYER_SKINS));
+  assert.ok(validPaint('anarki', '', PLAYER_SKINS));                       // '' clears the drawing
+  assert.ok(!validPaint('nobody', PNG, PLAYER_SKINS));
+  assert.ok(!validPaint('sarge', 'javascript:alert(1)', PLAYER_SKINS));
+  assert.ok(!validPaint('sarge', 'data:image/svg+xml;base64,PHN2Zz4=', PLAYER_SKINS));
+  assert.ok(!validPaint('sarge', 'data:image/png;base64,' + 'A'.repeat(PAINT_MAX_CHARS), PLAYER_SKINS));
+  assert.ok(!validPaint('sarge', 42, PLAYER_SKINS));
+});
+
+test('a drawing is relayed to the other player and handed to later joiners and spectators', async () => {
+  const s = new GameSession(await loadMap('testbox'), { rules: { warmup: 0, timelimit: 60000 } });
+  const a = client(s, 'A'); await tick();
+  a.send({ t: MSG.PAINT, s: 'sarge', d: PNG }); await tick();
+  const b = client(s, 'B'); await tick();
+  const toB = b.paints();
+  assert.equal(toB.length, 1); assert.equal(toB[0].s, 'sarge'); assert.equal(toB[0].d, PNG);
+  assert.equal(a.paints().length, 0, 'the sender does not get its own drawing back');
+  b.send({ t: MSG.PAINT, s: 'visor', d: PNG }); await tick();
+  assert.equal(a.paints().length, 1); assert.equal(a.paints()[0].s, 'visor');
+  const w = client(s, 'W', { spectate: true }); await tick();
+  assert.equal(w.paints().length, 2, 'a spectator sees both drawings');
+  // junk is dropped, and so is a second drawing within a second
+  const n = b.paints().length;
+  a.send({ t: MSG.PAINT, s: 'sarge', d: 'data:text/html;base64,PGI+' }); await tick();
+  a.send({ t: MSG.PAINT, s: 'sarge', d: '' }); await tick();
+  assert.equal(b.paints().length, n);
+  s.close && s.close();
+});

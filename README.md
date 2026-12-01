@@ -189,6 +189,16 @@ score boxes, obituaries and the scoreboard show names in their colours. The sess
 or colour index means the defaults); bots keep their name-derived skins and the default colours. The protocol
 version stays 4: the new fields are optional on both sides.
 
+**Drawing on your character** (キャラに絵を描く, in the settings): a 3D editor (`client/skinpaint.js`) where you paint
+straight onto your chosen skin - pen, eraser, part fill, eyedropper, mirror painting, undo. Every paintable part of the
+model has a second UV set into one 512 x 512 atlas (`layoutPaint` in `client/render/playermodel.js`: per-part charts
+projected along each triangle's dominant axis, shelf-packed at the largest uniform density), identical on every client
+for a given skin; the drawing is an RGBA overlay mixed over the skin's albedo in the player shader (glowing parts and
+the colour stripe stay as they are). It is saved per skin in localStorage and sent once after WELCOME as `MSG.PAINT`
+(`{ s: skin, d: PNG/WebP data URL }`, at most 60 000 characters, validated and rate-limited by the session), relayed to
+the other player and to spectators, and handed to anyone who joins later. A drawing only shows while you play the skin
+it was made for.
+
 **Models, weapons and effects** (all procedural, no external assets): the three skins hang different parts on one
 skeleton (Sarge: helmet with a visor slit, chest armour, round shoulder pads, belt pouches, backpack; Visor: full
 helmet with a wrap-around glowing visor band, angular cyborg plates and glowing seams down the limbs and spine;
