@@ -28,6 +28,10 @@ const MODE_BLURB = { duel: '5分間で倒した数を競う・同点ならサド
 $('name').value = settings.name; $('server').value = settings.server || defaultServer();
 $('sens').value = settings.sens; $('sens-v').textContent = settings.sens; $('fov').value = settings.fov; $('fov-v').textContent = settings.fov; $('vol').value = settings.vol; $('opt-cshair').checked = !!settings.bigCrosshair; $('opt-interp').value = settings.interp;
 $('sens').oninput = (e) => { settings.sens = +e.target.value; $('sens-v').textContent = settings.sens; if (input) input.sensitivity = settings.sens; save(); };
+$('opt-lite').checked = settings.lite !== false;
+$('opt-scale').value = settings.renderScale; $('opt-scale-v').textContent = settings.renderScale + '%';
+$('opt-scale').oninput = (e) => { settings.renderScale = +e.target.value; $('opt-scale-v').textContent = settings.renderScale + '%'; if (renderer) renderer.setRenderScale(settings.renderScale / 100); save(); };
+$('opt-lite').onchange = (e) => { settings.lite = e.target.checked; if (renderer) renderer.setLite(settings.lite); save(); };
 $('fov').oninput = (e) => { settings.fov = +e.target.value; $('fov-v').textContent = settings.fov; if (renderer) renderer.setFov(settings.fov); save(); };
 $('vol').oninput = (e) => { settings.vol = +e.target.value; audio.setVolume(settings.vol); save(); };
 $('opt-cshair').onchange = (e) => { settings.bigCrosshair = e.target.checked; $('crosshair').classList.toggle('large', settings.bigCrosshair); save(); };
@@ -206,7 +210,7 @@ const botSkill = () => BOT_TIERS[settings.botSkill] ?? BOT_TIERS.normal;
 // once the lightmap is loaded: wait for the vertex bake so the countdown never plays over unbaked black faces.
 async function loadArena(mapName) {
   const map = await loadMap(mapName);
-  renderer = renderer || new Renderer(canvas);
+  if (!renderer) { renderer = new Renderer(canvas); renderer.renderScale = Math.min(1, Math.max(0.5, (settings.renderScale || 100) / 100)); renderer.setLite(settings.lite !== false); }
   renderer.loadMap(map); renderer.setFov(settings.fov);
   hud.setMap(map);
   if (renderer.bakePromise) { status('ライティングを準備中...'); await renderer.bakePromise; status(''); }
@@ -238,7 +242,7 @@ async function start(mode) {
       transport = host.localLink();
       // royale practice: fill the whole lobby with bots so elimination/placement actually means something; duel/arena
       // keep the single opponent they've always had.
-      const botCount = gameMode === 'royale' ? host.session.opts.maxClients - 1 : 1;
+      const botCount = gameMode === 'royale' ? host.maxClients - 1 : 1;
       for (let i = 0; i < botCount; i++) host.addBot(botSkill());
       transport.onmessage = null;
     } else if (mode.kind === 'host-room') {
@@ -465,6 +469,6 @@ function spectatorView() {
   return { origin: [...r.origin], viewHeight: r.snap.vh || 26, angles: [r.angles[0], r.angles[1], 0], velocity: r.snap.v || [0, 0, 0], ducked: false, ground: !!r.snap.g, dead: false, player: cg.game.players.get(r.id) };
 }
 
-function DEFAULT_SETTINGS() { return { name: 'プレイヤー', server: '', sens: 5, fov: 100, vol: 0.8, interp: 2, bigCrosshair: false, map: 'arena_duel', mode: 'duel', botSkill: 'normal', physics: 'vq3', skin: 'sarge', color: 5, keys: {} }; }
+function DEFAULT_SETTINGS() { return { name: 'プレイヤー', server: '', sens: 5, fov: 100, vol: 0.8, interp: 2, bigCrosshair: false, lite: true, renderScale: 100, map: 'arena_duel', mode: 'duel', botSkill: 'normal', physics: 'vq3', skin: 'sarge', color: 5, keys: {} }; }
 function load() { try { return { ...DEFAULT_SETTINGS(), ...JSON.parse(localStorage.getItem('arena-settings') || '{}') }; } catch { return DEFAULT_SETTINGS(); } }
 function save() { try { localStorage.setItem('arena-settings', JSON.stringify(settings)); } catch {} }

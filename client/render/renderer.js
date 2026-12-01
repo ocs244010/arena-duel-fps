@@ -131,6 +131,30 @@ export class Renderer {
     window.addEventListener('resize', () => this.resize());
     prewarmBake(); // the lighting bake worker loads its script now, while nothing else is running
   }
+  // Lightweight mode (on by default). Measured with every effect toggled one at a time: the frame's largest costs on a
+  // modest GPU are the real-time point lights (each lit pixel evaluates every one: ~26 on a duel map), then the pixel
+  // count, then the post effects; game logic alone runs at a full 60 fps. Lite therefore hides every point light (map,
+  // item, effect pool, muzzle flash), renders at no more than 1 pixel per CSS pixel and skips bloom / FXAA / vignette.
+  // The walls keep their baked lighting, so the visible change is mostly lost highlights and flashes; players and
+  // items, which the map lights used to light, get a brighter hemisphere light instead. The SR scope pass stays.
+  setLite(on) {
+    this.lite = !!on;
+    const pr = Math.min(window.devicePixelRatio || 1, this.lite ? 1 : 1.5) * (this.renderScale || 1);
+    this.renderer.setPixelRatio(pr); this.composer.setPixelRatio(pr);
+    this.bloom.enabled = this.fxaa.enabled = this.vignette.enabled = !this.lite;
+    this.applyLite();
+    this.resize();
+  }
+  // Render resolution (0.5-1 of the window): the canvas is drawn smaller and stretched to fit, for PCs that are still
+  // short of frames in lightweight mode. Pixel count is the second-largest frame cost after the point lights.
+  setRenderScale(s) { this.renderScale = Math.min(1, Math.max(0.5, +s || 1)); this.setLite(this.lite); }
+  applyLite() {
+    const lite = !!this.lite;
+    for (const sc of [this.scene, this.viewmodel.scene]) sc.traverse((o) => {
+      if (o.isPointLight) o.visible = !lite;
+      if (o.isHemisphereLight && sc === this.scene) { if (o.userData.baseIntensity == null) o.userData.baseIntensity = o.intensity; o.intensity = o.userData.baseIntensity * (lite ? 1.8 : 1); }
+    });
+  }
   resize() {
     const w = window.innerWidth, h = window.innerHeight;
     if (!(w > 0 && h > 0)) return; // hidden/minimized: keep the last valid size (a 0x0 resize would poison the projection with NaN)
@@ -201,6 +225,7 @@ export class Renderer {
       this.scene.add(this.zoneMesh);
     }
     this.zoneMesh.visible = true; this.zoneMesh.scale.set(2000, 2000, 1);
+    this.applyLite(); // the map's new lights follow the lightweight setting before any shader is compiled
     this.precompile(map);
     this.zoneMesh.visible = false;
   }
