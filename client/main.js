@@ -314,7 +314,7 @@ async function start(mode) {
     hud.show(); $('crosshair').classList.toggle('large', settings.bigCrosshair);
     if (!hostWaiting) { $('menu').classList.add('hidden'); if (!noLock) { input.lock(); input.onLockChange(input.locked); } }
     else status('ホスト中：下の招待コードを共有してください。相手が接続すると試合が始まります');
-    $('btn-connect').onclick = resumeHandler;
+    $('btn-connect').onclick = resumeHandler; $('btn-resume').onclick = resumeHandler;
     $('click-to-play').onclick = () => { input.lock(); audio.resume(); };
     loop();
   } catch (e) { console.error(e); status('失敗しました: ' + e.message); running = false; }
@@ -322,13 +322,16 @@ async function start(mode) {
 // The Input object is created once (its document listeners live for the page) and used by the live game.
 function ensureInput() {
   const firstTime = !input;
-  input = input || new Input(canvas, { sensitivity: settings.sens, bindings: settings.keys, requireLock: !noLock, keysAllowed: () => running && $('menu').classList.contains('hidden') && !hud.endVisible, onLockChange: (locked) => { $('click-to-play').classList.toggle('hidden', locked || !running || noLock || !$('menu').classList.contains('hidden') || hud.endVisible); }, onEscape: () => { if (running && !hud.endVisible) { $('menu').classList.remove('hidden'); $('click-to-play').classList.add('hidden'); status('一時停止中：「サーバーに接続」ボタンを押すと試合に戻ります'); } }, onScoreboard: (s) => hud.scoreboard(s, cg), currentWeapon: () => cg && cg.predicted ? cg.predicted.weapon : 0, hasWeapon: (w) => cg && cg.predicted ? (cg.predicted.weapons & (1 << w)) !== 0 : true });
+  input = input || new Input(canvas, { sensitivity: settings.sens, bindings: settings.keys, requireLock: !noLock, keysAllowed: () => running && $('menu').classList.contains('hidden') && !hud.endVisible, onLockChange: (locked) => { $('click-to-play').classList.toggle('hidden', locked || !running || noLock || !$('menu').classList.contains('hidden') || hud.endVisible); }, onEscape: () => { if (running && !hud.endVisible) { $('menu').classList.remove('hidden'); $('menu').classList.add('in-match'); menuOpenedAt = performance.now(); $('click-to-play').classList.add('hidden'); status('メニューを開いています（試合は続いています）。設定を変えたら「試合に戻る」かEscで戻れます'); } }, onScoreboard: (s) => hud.scoreboard(s, cg), currentWeapon: () => cg && cg.predicted ? cg.predicted.weapon : 0, hasWeapon: (w) => cg && cg.predicted ? (cg.predicted.weapons & (1 << w)) !== 0 : true });
   input.sensitivity = settings.sens;
   if (firstTime && isTouch) setupTouchControls(input, hud);
   return input;
 }
 const connectHandler = $('btn-connect').onclick; // CONNECT starts a session; during one it resumes (menu closed, mouse captured)
-const resumeHandler = () => { if (running && cg) { $('menu').classList.add('hidden'); if (!noLock) input.lock(); input.onLockChange(input.locked); audio.resume(); } };
+// Esc in a match opens the menu (settings stay usable); "試合に戻る" or Esc again closes it and recaptures the mouse
+let menuOpenedAt = 0;
+document.addEventListener('keydown', (e) => { if (e.code !== 'Escape' || listening || !running || !$('menu').classList.contains('in-match') || $('menu').classList.contains('hidden')) return; if (performance.now() - menuOpenedAt < 400) return; e.preventDefault(); resumeHandler(); });
+const resumeHandler = () => { if (running && cg) { $('menu').classList.remove('in-match'); $('menu').classList.add('hidden'); if (!noLock) input.lock(); input.onLockChange(input.locked); audio.resume(); } };
 // Server-driven map / mode change (after a map vote): reload the renderer and HUD for the new map, rebuild the client
 // game, then report LOADED so the server can release the countdown. Snapshots that arrive meanwhile belong to the
 // new server game and are only applied once the client game matches it (setMap), which is why this is sequential.
@@ -374,7 +377,7 @@ function roomFull(mode, reason) {
 }
 function normalizeWs(u) { if (!u) return defaultServer(); if (!/^wss?:\/\//.test(u)) u = 'ws://' + u; return u; }
 // Re-entrant: closing a browser-hosted session fires the local link's onclose synchronously, which lands here again.
-function stop(reason) { if (!running && !cg && !host) return; running = false; specId = null; if (renderer) renderer.freeCamera = null; hud.spectating(null); hud.hide(); $('menu').classList.remove('hidden'); $('click-to-play').classList.add('hidden'); $('btn-connect').onclick = connectHandler; status(reason); const c = cg, h = host; cg = null; host = null; if (c) c.close(); if (h) h.close(); }
+function stop(reason) { if (!running && !cg && !host) return; running = false; $('menu').classList.remove('in-match'); specId = null; if (renderer) renderer.freeCamera = null; hud.spectating(null); hud.hide(); $('menu').classList.remove('hidden'); $('click-to-play').classList.add('hidden'); $('btn-connect').onclick = connectHandler; status(reason); const c = cg, h = host; cg = null; host = null; if (c) c.close(); if (h) h.close(); }
 
 function onEvent(e, predicted) {
   if (!cg) return;

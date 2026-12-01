@@ -9,7 +9,7 @@
 // grip and, for two-handed weapons, a second hand under the fore-end. Live parts use this instance's own materials.
 import * as THREE from 'three';
 import { WEAPONS, WEAPON_DROP_TIME, WEAPON_RAISE_TIME, playerColorHex } from '../../shared/constants.js';
-import { makeWeaponMesh, weaponColor } from './weapons.js';
+import { makeWeaponMesh, weaponColor, KNIFE_TILT } from './weapons.js';
 import { skinMaterials, skinFor, SKIN_NAMES } from './playermodel.js';
 import { getSheet, MUZZLE_ROW, MUZZLE_FRAMES } from './particles.js';
 import { bladeBlur, flashFrame, switchDrop } from './anim.js';
@@ -17,19 +17,22 @@ import { bladeBlur, flashFrame, switchDrop } from './anim.js';
 const SCALE = 0.46;
 // per-weapon scale on top of SCALE: the fat RL tube and the tall LG (rings + rods) would otherwise exceed the 25%
 // screen-height budget that keeps the gun out of the way
-const WEAPON_SCALE = { [WEAPONS.ROCKET]: 0.76, [WEAPONS.LIGHTNING]: 0.88, [WEAPONS.RAIL]: 0.9, [WEAPONS.PLASMA]: 0.9, [WEAPONS.GAUNTLET]: 1.1, [WEAPONS.SHOTGUN]: 0.95 };
+const WEAPON_SCALE = { [WEAPONS.ROCKET]: 0.76, [WEAPONS.LIGHTNING]: 0.88, [WEAPONS.RAIL]: 0.9, [WEAPONS.PLASMA]: 0.9, [WEAPONS.GAUNTLET]: 1.3, [WEAPONS.SHOTGUN]: 0.95 };
 // rest pose in camera space (+X right, +Y up, -Z forward): low-right, ~20% of screen height at the 90-degree weapon FOV
 // Q3 cg_gun placement: the weapon sits low-right and close enough that its stock exits the frame at the bottom-right
 // corner, held by a forearm that also runs off-screen, so it never reads as a gun floating in mid-air.
 const REST = new THREE.Vector3(11.5, -12.5, -33);
+// hands: plain black tactical gloves on every skin (the skin's own suit texture read as beige toy blocks next to the guns)
+let gloveMat = null;
+const GLOVE = () => gloveMat || (gloveMat = new THREE.MeshStandardMaterial({ color: 0x1f2124, roughness: 0.78, metalness: 0.05 }));
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _c = new THREE.Color();
 const KICK = { [WEAPONS.RAIL]: 2.6, [WEAPONS.ROCKET]: 2.0, [WEAPONS.SHOTGUN]: 1.3, [WEAPONS.PLASMA]: 0.5, [WEAPONS.MACHINEGUN]: 0.45, [WEAPONS.LIGHTNING]: 0.15, [WEAPONS.GAUNTLET]: -3.5 };
 const FLASH_MS = { [WEAPONS.LIGHTNING]: 70, [WEAPONS.RAIL]: 150, [WEAPONS.ROCKET]: 90, [WEAPONS.SHOTGUN]: 70, [WEAPONS.PLASMA]: 60, [WEAPONS.MACHINEGUN]: 55 };
 const FLASH_SIZE = { [WEAPONS.ROCKET]: 9, [WEAPONS.RAIL]: 7, [WEAPONS.SHOTGUN]: 4.2, [WEAPONS.LIGHTNING]: 3.2, [WEAPONS.PLASMA]: 4.5, [WEAPONS.MACHINEGUN]: 4.8 };
 // hand positions in weapon-local units (+X forward, +Z up, +Y left): [right hand on the grip, left hand under the fore-end | null]
 const GRIPS = {
-  [WEAPONS.ROCKET]: [[2.5, 0, -18], [16, 0, -7.5]], [WEAPONS.RAIL]: [[-3.5, 0, -13], [10, 0, -3.5]], [WEAPONS.LIGHTNING]: [[-1.5, 0, -15], [8, 0, -6.5]],
-  [WEAPONS.SHOTGUN]: [[-6.5, 0, -9.5], null], [WEAPONS.PLASMA]: [[0.5, 0, -13], [12, 0, -6]], [WEAPONS.MACHINEGUN]: [[-5.5, 0, -12], [10, 0, -4.8]], [WEAPONS.GAUNTLET]: [[-13.5, 0, 0], null],
+  [WEAPONS.ROCKET]: [[2.5, 0, -18], [16, 0, -7.5]], [WEAPONS.RAIL]: [[-5.5, 0, -11.5], [10, 0, -4]], [WEAPONS.LIGHTNING]: [[-1.5, 0, -15], [8, 0, -6.5]],
+  [WEAPONS.SHOTGUN]: [[-6.5, 0, -9.5], null], [WEAPONS.PLASMA]: [[0.5, 0, -13], [12, 0, -6]], [WEAPONS.MACHINEGUN]: [[-6.5, 0, -10.5], [13, 0, -3.6]], [WEAPONS.GAUNTLET]: [[-5 * Math.cos(KNIFE_TILT), 0, -5 * Math.sin(KNIFE_TILT)], null],
 };
 
 export class ViewModel {
@@ -92,11 +95,14 @@ export class ViewModel {
         const plate = new THREE.Mesh(new THREE.BoxGeometry(r1 * 1.5, len * 0.4, 1.0), M.plate); plate.position.copy(from).addScaledVector(to, 0.55).add(new THREE.Vector3(0, 0, r1 * 0.8)); plate.quaternion.copy(fore.quaternion); parent.add(plate);
       };
       const gripR = local(grips[0]);
-      if (w === WEAPONS.GAUNTLET) { forearm(arms, gripR, new THREE.Vector3(9, -11, 13), 2.3, 2.7); }
+      if (w === WEAPONS.GAUNTLET) { // knife: a gloved fist closed round the handle, the forearm running off to the lower right
+        forearm(arms, gripR.clone().add(new THREE.Vector3(1.2, -1.5, 1.5)), new THREE.Vector3(9, -11, 13), 2.3, 2.7);
+        mesh(new THREE.BoxGeometry(3.2, 3.0, 3.4), GLOVE(), gripR.clone(), [KNIFE_TILT, 0, 0]); mesh(new THREE.BoxGeometry(2.8, 0.9, 1.4), M.plate, gripR.clone().add(new THREE.Vector3(0, 1.7, 0.4)), [KNIFE_TILT, 0, 0]);
+      }
       else {
         // right hand: a dark glove closed on the grip - palm on the near (+X) side, four fingers across the front,
         // thumb hooked over the far side - with a light knuckle plate; the forearm leaves from the wrist to the corner
-        const gm = M.suit;
+        const gm = GLOVE();
         mesh(new THREE.BoxGeometry(1.7, 4.2, 3.2), gm, gripR.clone().add(new THREE.Vector3(1.45, 0.1, 0.1)), [0.1, 0, -0.1]);
         for (let i = 0; i < 4; i++) mesh(new THREE.BoxGeometry(3.6, 0.95, 1.1), gm, gripR.clone().add(new THREE.Vector3(0.35, 1.55 - i * 1.05, -1.55)), [0, 0, -0.08]);
         mesh(new THREE.BoxGeometry(1.0, 1.0, 2.6), gm, gripR.clone().add(new THREE.Vector3(-1.2, 1.9, 0.2)), [0.3, 0, 0.4]);
