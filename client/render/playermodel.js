@@ -247,8 +247,8 @@ export class PlayerModel {
     // turned (lathe) profiles: [radius, height] from bottom to top, z-up, flattened front-to-back by the x scale
     const lathe = (key, pts) => geo('lathe:' + key, () => new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), 28).rotateX(Math.PI / 2));
     const pelvis = lathe('pelvis', [[0.01, -3.6], [3.6, -3.4], [5.8, -2], [6.6, 0.5], [6.5, 3], [5.8, 5.5], [5.2, 7.5], [0.01, 7.6]]);
-    const body = lathe('torso', [[0.01, -1], [5.0, -0.6], [5.4, 1.5], [5.0, 4.5], [4.9, 6.5], [5.6, 9.5], [6.8, 13], [7.5, 16], [7.4, 18], [6.4, 19.8], [4.4, 21], [2.7, 21.8], [0.01, 22]]);
-    mesh(this.legs, pelvis, M.suit, 0, 0, 0, 0.82, 1.0, 1.0);                                       // hips
+    const body = lathe('torso2', [[0.01, -1], [5.4, -0.6], [5.8, 1.5], [5.4, 4.5], [5.2, 6.5], [5.8, 9.5], [6.6, 12.5], [6.9, 15], [6.8, 17.5], [6.0, 19.5], [4.4, 21], [2.7, 21.8], [0.01, 22]]);
+    mesh(this.legs, pelvis, M.suit, 0, 0, 0, 0.82, 0.88, 1.0);                                      // hips
     for (const [hip, knee] of [[this.hipL, kneeL], [this.hipR, kneeR]]) {
       mesh(hip, S(3.3), M.suit, 0, 0, -0.5); mesh(hip, C(3.4, 2.8, 11), M.suit, 0, 0, -5.5);     // hip joint, thigh
       mesh(knee, S(2.8), M.suit, 0, 0, 0); mesh(knee, C(2.7, 2.1, 10), M.suit, 0, 0, -5);        // knee, shin
@@ -259,7 +259,7 @@ export class PlayerModel {
       mesh(el, S(2.1), M.suit, 0, 0, 0); mesh(el, C(2.1, 1.8, 10), M.suit, 0, 0, -5);            // elbow, forearm
       mesh(el, S(2.3), M.suit, 0.2, 0, -11, 1.0, 0.8, 1.3);                                        // hand
     }
-    mesh(this.torso, body, M.armor, 0, 0, 0, 0.7, 1.0, 1.0);                                        // chest + waist in one smooth piece
+    mesh(this.torso, body, M.armor, 0, 0, 0, 0.7, 0.8, 1.0);  // chest + waist in one smooth piece; 0.8 wide keeps the chest (5.5) inside the arms (shoulders at 8.2, arm radius 2.5)
     mesh(this.torso, C(2.3, 2.7, 5), M.armor, 0, 0, 21.5);                                         // neck
     mesh(this.head, S(5.1, 22, 16), M.flesh, 0, 0, 0.6, 0.95, 0.88, 1.12); this.headMesh = null;  // head (no face)
   }

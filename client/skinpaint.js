@@ -38,7 +38,7 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
   // ---- the model, posed: standing straight, arms a little away from the body, no weapon ----
   const model = new PlayerModel(scene, color, skin, 0);
   model.shadow.visible = false;
-  model.armR.rotation.set(0.22, 0, 0); model.armL.rotation.set(-0.22, 0, 0);
+  model.armR.rotation.set(-0.28, 0, 0); model.armL.rotation.set(0.28, 0, 0); // arms opened away from the body (rotating -z about x by +t leans it toward +y)
   model.root.updateMatrixWorld(true);
 
   // ---- the paint canvas + texture ----
