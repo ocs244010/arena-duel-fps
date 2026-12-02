@@ -43,9 +43,15 @@ if (!MAPS.some((mp) => mp.id === settings.map)) settings.map = DEFAULT_MAP;
 if (!['duel', 'arena'].includes(settings.mode)) settings.mode = 'duel';
 if (!BOT_TIERS[settings.botSkill]) settings.botSkill = 'normal';
 $('map').value = settings.map; $('map-blurb').textContent = (MAPS.find((mp) => mp.id === settings.map) || {}).blurb || '';
-$('map').onchange = (e) => { settings.map = e.target.value; $('map-blurb').textContent = (MAPS.find((mp) => mp.id === settings.map) || {}).blurb || ''; save(); };
+$('map').onchange = (e) => { settings.map = e.target.value; $('map-blurb').textContent = (MAPS.find((mp) => mp.id === settings.map) || {}).blurb || ''; save(); pushRules(); };
+// The room's host changing a rule after 部屋を作る: send it to the open room (before, it only applied to the next room)
+function pushRules() {
+  if (!host) return; // the room exists from 部屋を作る on, even while this page is still loading the stage
+  host.setRules({ map: settings.map, mode: settings.mode, rules: { physics: settings.physics, loadout: settings.loadout } });
+  status('ルールを変更しました（試合はこのルールで始まります）');
+}
 $('mode').value = settings.mode; $('mode-blurb').textContent = MODE_BLURB[settings.mode];
-$('mode').onchange = (e) => { settings.mode = e.target.value; $('mode-blurb').textContent = MODE_BLURB[settings.mode]; save(); };
+$('mode').onchange = (e) => { settings.mode = e.target.value; $('mode-blurb').textContent = MODE_BLURB[settings.mode]; save(); pushRules(); };
 $('bot-skill').value = settings.botSkill;
 $('bot-skill').onchange = (e) => { settings.botSkill = e.target.value; save(); };
 const interpLabel = () => { $('opt-interp-v').textContent = settings.interp + 'コマ'; };
@@ -57,10 +63,10 @@ const PHYSICS_BLURB = { vq3: 'ふつうの動き（迷ったらこちら）', cp
 const LOADOUT_BLURB = { all: 'ハンドガン・AK・SR・ナイフを全部持ち、自由に持ち替えられる', ak: '全員AKとナイフだけ。中距離の撃ち合い', sr: '全員SRとナイフだけ。一発勝負の狙撃戦', handgun: '全員ハンドガンとナイフだけ。近〜中距離の撃ち合い', knife: '全員ナイフだけ。近づいて切る' };
 if (!LOADOUT_BLURB[settings.loadout]) settings.loadout = 'all';
 $('loadout').value = settings.loadout; $('loadout-blurb').textContent = LOADOUT_BLURB[settings.loadout];
-$('loadout').onchange = (e) => { settings.loadout = e.target.value; $('loadout-blurb').textContent = LOADOUT_BLURB[settings.loadout]; save(); };
+$('loadout').onchange = (e) => { settings.loadout = e.target.value; $('loadout-blurb').textContent = LOADOUT_BLURB[settings.loadout]; save(); pushRules(); };
 if (!PHYSICS.includes(settings.physics)) settings.physics = 'vq3';
 $('physics').value = settings.physics; $('physics-blurb').textContent = PHYSICS_BLURB[settings.physics];
-$('physics').onchange = (e) => { settings.physics = e.target.value; $('physics-blurb').textContent = PHYSICS_BLURB[settings.physics]; save(); };
+$('physics').onchange = (e) => { settings.physics = e.target.value; $('physics-blurb').textContent = PHYSICS_BLURB[settings.physics]; save(); pushRules(); };
 // ---- identity: skin + colour (sent in JOIN, echoed in snapshots so the opponent sees them) ----
 const SKIN_BLURB = { plain: '装備なしの真っ白な体。「キャラに絵を描く」で好きな模様にできる' };
 const SKIN_JA = { plain: 'まっしろ' };
@@ -320,7 +326,7 @@ async function start(mode) {
       onVotes: (v) => hud.votes(v, game),
       onMapChange: (m) => changeMap(game, m),
       // the host runs another map than the one we loaded (the handshake fell back to the default): switch to it
-      onWelcome: (m) => { if (m.map && m.map !== game.mapName && !loadingMap) changeMap(game, { map: m.map, mode: m.mode || game.game.mode, rules: m.rules }); },
+      onWelcome: (m) => { showRules(m.map, m.mode, m.rules); if (m.map && m.map !== game.mapName && !loadingMap) changeMap(game, { map: m.map, mode: m.mode || game.game.mode, rules: m.rules }); },
     });
     transport.onclose = () => stop('接続が切れました');
     cg.join(mode.bot && !mode.spectate ? { bot: true, botSkill: botSkill() } : {}); // ClientGame.join sends the protocol version and retries until WELCOME
@@ -355,8 +361,18 @@ const resumeHandler = () => { if (running && cg) { $('menu').classList.remove('i
 // Server-driven map / mode change (after a map vote): reload the renderer and HUD for the new map, rebuild the client
 // game, then report LOADED so the server can release the countdown. Snapshots that arrive meanwhile belong to the
 // new server game and are only applied once the client game matches it (setMap), which is why this is sequential.
+// "この試合のルール": stage, mode, weapon rule, movement - what the host chose, shown to everyone for a few seconds
+const LOADOUT_JA = { all: '全部使える', ak: 'AKだけ', sr: 'SRだけ', handgun: 'ハンドガンだけ', knife: 'ナイフだけ' };
+let rulesTimer = 0;
+function showRules(mapId, mode, rules = {}) {
+  const el = $('rules-info'); if (!el) return;
+  const map = (MAPS.find((mp) => mp.id === mapId) || {}).title || mapId;
+  el.textContent = `この試合のルール：${map} ・ ${mode === 'arena' ? 'アリーナ' : 'デュエル'} ・ 武器 ${LOADOUT_JA[(rules && rules.loadout) || 'all'] || '全部使える'} ・ 動き ${(rules && rules.physics) === 'cpm' ? 'CPM' : 'VQ3'}`;
+  el.classList.remove('hidden'); clearTimeout(rulesTimer); rulesTimer = setTimeout(() => el.classList.add('hidden'), 9000);
+}
 async function changeMap(game, m) {
   if (cg !== game) return;
+  showRules(m.map, m.mode, m.rules);
   loadingMap = true;
   hud.hideEnd();
   hud.center('読み込み中', 1500, (MAPS.find((mp) => mp.id === m.map) || {}).title || m.map);

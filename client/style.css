@@ -238,3 +238,6 @@ summary.sec-h { display: list-item; }
 .sec-help { font-size: 11px; line-height: 1.6; opacity: 0.6; margin: 0 0 8px; }
 .menu-sec .row select { flex: 0 0 140px; }
 .set-help { display: block; margin: -4px 0 8px; }
+
+/* the match's rules (host's choice), shown to everyone when joining and after a change */
+#rules-info { position: absolute; top: 86px; left: 50%; transform: translateX(-50%); background: rgba(8,10,16,0.78); border: 1px solid #2c3648; border-radius: 6px; padding: 6px 14px; font-size: 13px; letter-spacing: 1px; white-space: nowrap; pointer-events: none; }

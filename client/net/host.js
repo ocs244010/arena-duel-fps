@@ -79,6 +79,8 @@ export class BrowserHost {
     this.pendingPeer = pt;
     return code;
   }
+  // the host changed the rules in its menu: apply them to the open room (the match restarts with them)
+  setRules(r) { if (this.worker) this.worker.postMessage({ k: 'rules', r }); else this.session.setRules(r); }
   addBot(skill) { if (this.worker) this.worker.postMessage({ k: 'addBot', skill }); else this.session.addBot(undefined, skill); }
   close() {
     if (this.worker) {

@@ -42,6 +42,7 @@ function handle(msg) {
     case 'msg': { const l = links.get(msg.id); if (l && l.onmessage) l.onmessage(msg.m); break; }
     case 'close': { const l = links.get(msg.id); if (l) { links.delete(msg.id); if (l.onclose) l.onclose(); } break; }
     case 'addBot': session.addBot(undefined, msg.skill); break;
+    case 'rules': session.setRules(msg.r); break;
   }
 }
 

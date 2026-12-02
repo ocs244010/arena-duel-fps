@@ -243,6 +243,14 @@ export class GameSession {
     if (map === this.map.name && mode === this.opts.mode) { this.game.resetMatch(); this.broadcastVotes(); return Promise.resolve(); }
     return this.changeMap(map, mode);
   }
+  // The host changed the match rules in its menu (stage / mode / weapon rule / movement) while the room is open:
+  // rebuild the match with them right away; every client follows the MAPCHANGE as after a vote.
+  setRules({ map, mode, rules } = {}) {
+    if (this.changing) { this.queuedRules = { map, mode, rules }; return Promise.resolve(); } // a switch is loading: the latest change follows it
+    if (rules && typeof rules === 'object') this.opts.rules = { ...this.opts.rules, ...rules };
+    this.inter = null;
+    return this.changeMap(map || this.map.name, mode || this.opts.mode);
+  }
   async changeMap(name, mode = this.opts.mode) {
     if (this.changing) return;
     this.changing = true;
@@ -269,6 +277,7 @@ export class GameSession {
     this.log(`map changed to ${map.name} (${this.opts.mode})`);
     this.broadcastInfo();
     this.broadcastVotes();
+    if (this.queuedRules) { const q = this.queuedRules; this.queuedRules = null; await this.setRules(q); }
   }
 
   // Advance simulation by wall-clock time; call frequently (every few ms). Returns steps run.

@@ -32,3 +32,32 @@ test('switching to a weapon outside the rule does nothing; bots fight with what 
     for (const p of g.players.values()) assert.equal(p.weapons, mask(LOADOUTS[rule]));
   }
 });
+
+test('the host changing the rules while the room is open rebuilds the match with them (session.setRules)', async () => {
+  const { GameSession, loopbackPair } = await import('../shared/session.js');
+  const { MSG, PROTOCOL_VERSION } = await import('../shared/protocol.js');
+  const s = new GameSession(await loadMap('testbox'), { rules: { loadout: 'all' }, loadMap });
+  const [a, b] = loopbackPair(); const got = []; a.onmessage = (m) => got.push(m);
+  s.attach(b, { local: true }); a.send({ t: MSG.JOIN, name: 'host', v: PROTOCOL_VERSION });
+  await new Promise((r) => setTimeout(r, 5));
+  await s.setRules({ map: 'testbox', mode: 'arena', rules: { loadout: 'sr', physics: 'cpm' } });
+  const mc = got.filter((m) => m.t === MSG.MAPCHANGE).pop();
+  assert.ok(mc, 'clients are told to follow');
+  assert.equal(mc.mode, 'arena'); assert.equal(mc.rules.loadout, 'sr'); assert.equal(mc.rules.physics, 'cpm');
+  assert.equal(s.game.rules.loadout, 'sr');
+  // a guest joining afterwards gets the new rules in its WELCOME
+  const [c, d] = loopbackPair(); const got2 = []; c.onmessage = (m) => got2.push(m);
+  s.attach(d, {}); c.send({ t: MSG.JOIN, name: 'guest', v: PROTOCOL_VERSION });
+  await new Promise((r) => setTimeout(r, 5));
+  const w = got2.find((m) => m.t === MSG.WELCOME);
+  assert.equal(w.rules.loadout, 'sr'); assert.equal(w.mode, 'arena');
+});
+
+test('two rule changes in quick succession: the second is applied after the first finishes, not dropped', async () => {
+  const { GameSession } = await import('../shared/session.js');
+  const s = new GameSession(await loadMap('testbox'), { rules: { loadout: 'all' }, loadMap });
+  const p1 = s.setRules({ map: 'testbox', mode: 'duel', rules: { loadout: 'sr' } });
+  const p2 = s.setRules({ map: 'yard', mode: 'duel', rules: { loadout: 'sr' } });
+  await p1; await p2; for (let i = 0; i < 50 && s.map.name !== 'yard'; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(s.map.name, 'yard'); assert.equal(s.game.rules.loadout, 'sr');
+});
