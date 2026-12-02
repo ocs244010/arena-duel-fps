@@ -4,7 +4,7 @@
 // If a worker cannot be created, the session runs here on the main thread exactly as before.
 import { GameSession, loopbackPair } from '../../shared/session.js';
 import { defaultMaxClients } from '../../shared/constants.js';
-import { RtcTransport, PeerTransport } from './transport.js';
+import { RtcTransport, PeerTransport, peerSend, peerAssembler, fatalPeerError } from './transport.js';
 
 export class BrowserHost {
   // opts: mode 'duel' | 'arena', rules (match rule overrides, e.g. shorter rounds for automation), snapRate, log
@@ -68,10 +68,11 @@ export class BrowserHost {
     // further guests on the same room code: each gets its own link into the session (the session turns a 3rd player
     // away with 'server full', or takes them as a spectator when they ask to watch)
     pt.onExtra = (conn) => {
-      const x = { onmessage: null, onclose: null, send: (o) => { if (conn.open) { try { conn.send(o); } catch {} } }, close: () => { try { conn.close(); } catch {} } };
-      conn.on('data', (m) => { if (m && typeof m === 'object' && x.onmessage) x.onmessage(m); });
+      const x = { onmessage: null, onclose: null, send: (o) => peerSend(conn, o), close: () => { try { conn.close(); } catch {} } };
+      const assemble = peerAssembler();
+      conn.on('data', (d) => { const m = assemble(d); if (m && x.onmessage) x.onmessage(m); });
       conn.on('close', () => x.onclose && x.onclose());
-      conn.on('error', () => x.onclose && x.onclose());
+      conn.on('error', (e) => { if (fatalPeerError(e)) x.onclose && x.onclose(); });
       conn.on('open', () => this.attachLink(x, { addr: 'p2p-room' }));
     };
     await pt.host(code);

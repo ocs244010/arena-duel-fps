@@ -28,15 +28,48 @@ const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I ambiguit
 export function makeRoomCode(n = 5) { const a = new Uint8Array(n); crypto.getRandomValues(a); return [...a].map((v) => ROOM_ALPHABET[v % ROOM_ALPHABET.length]).join(''); }
 export function normalizeRoomCode(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^ARENADUEL/, '').replace(/^ARENA/, ''); }
 
+// PeerJS's JSON channel refuses any message of 16300 bytes or more ("Message too big for JSON channel" - an error,
+// not a send), so a large message (a player's drawing, MSG.PAINT, up to 60 000 characters) is cut into pieces that
+// stay under the limit and joined again on arrival. 5000 characters is at most 15 000 bytes even if all of them are
+// 3-byte UTF-8 (Japanese names), plus the small wrapper. Everything else - snapshots, commands - goes as before.
+const PIECE = 5000;
+let pieceSeq = 0;
+export function peerSend(conn, obj) {
+  if (!conn || !conn.open) return;
+  try {
+    const s = JSON.stringify(obj);
+    if (s.length <= PIECE) { conn.send(obj); return; }
+    const id = ++pieceSeq, n = Math.ceil(s.length / PIECE);
+    for (let i = 0; i < n; i++) conn.send({ __pc: id, i, n, p: s.slice(i * PIECE, (i + 1) * PIECE) });
+  } catch {}
+}
+// Returns a function that turns arriving data into whole messages (or null while pieces are still missing).
+export function peerAssembler() {
+  const parts = new Map();
+  return (m) => {
+    if (!m || typeof m !== 'object') return null;
+    if (m.__pc == null) return m;
+    if (!Number.isInteger(m.n) || m.n < 1 || m.n > 64 || !Number.isInteger(m.i) || m.i < 0 || m.i >= m.n || typeof m.p !== 'string') return null;
+    let e = parts.get(m.__pc); if (!e) { e = { n: m.n, got: 0, p: new Array(m.n) }; parts.set(m.__pc, e); if (parts.size > 8) parts.delete(parts.keys().next().value); }
+    if (e.p[m.i] == null) { e.p[m.i] = m.p; e.got++; }
+    if (e.got < e.n) return null;
+    parts.delete(m.__pc);
+    try { return JSON.parse(e.p.join('')); } catch { return null; }
+  };
+}
+// a channel error that is not a broken connection (a message that could not be sent) must not end the match
+export const fatalPeerError = (e) => !(e && (e.type === 'message-too-big' || /too big/i.test(e.message || '')));
+
 export class PeerTransport {
   constructor() { this.onmessage = null; this.onclose = null; this.onopen = null; this.peer = null; this.conn = null; }
   static available() { return typeof Peer !== 'undefined'; }
   _wire(conn) {
     this.conn = conn;
+    const assemble = peerAssembler();
     conn.on('open', () => this.onopen && this.onopen());
-    conn.on('data', (m) => { if (m && typeof m === 'object' && this.onmessage) this.onmessage(m); });
+    conn.on('data', (d) => { const m = assemble(d); if (m && this.onmessage) this.onmessage(m); });
     conn.on('close', () => this.onclose && this.onclose());
-    conn.on('error', () => this.onclose && this.onclose());
+    conn.on('error', (e) => { if (fatalPeerError(e)) this.onclose && this.onclose(); else console.warn('[peer]', e && e.message); });
   }
   // Host: register the room on the signaling server; resolves once the room is live (guest may arrive later).
   host(code) {
@@ -69,7 +102,7 @@ export class PeerTransport {
       setTimeout(() => { if (!opened) { const e = new Error('timeout'); e.type = 'timeout'; e.iceState = iceState(); reject(e); } }, 30000);
     });
   }
-  send(obj) { if (this.conn && this.conn.open) { try { this.conn.send(obj); } catch {} } }
+  send(obj) { peerSend(this.conn, obj); }
   close() { try { this.conn && this.conn.close(); } catch {} try { this.peer && this.peer.destroy(); } catch {} }
   get open() { return !!(this.conn && this.conn.open); }
 }

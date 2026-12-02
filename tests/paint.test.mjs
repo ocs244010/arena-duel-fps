@@ -47,3 +47,20 @@ test('a drawing is relayed to the other player and handed to later joiners and s
   assert.equal(b.paints().length, n);
   s.close && s.close();
 });
+
+test('room-code (PeerJS) channel: a drawing larger than the 16300-byte JSON limit is split and rebuilt', async () => {
+  const { peerSend, peerAssembler, fatalPeerError } = await import('../client/net/transport.js');
+  const got = [], assemble = peerAssembler();
+  // PeerJS's JSON channel: messages of 16300 bytes or more are refused with an error instead of sent
+  const conn = { open: true, send(o) { const b = new TextEncoder().encode(JSON.stringify(o)).byteLength; if (b >= 16300) throw new Error('too big ' + b); const m = assemble(JSON.parse(JSON.stringify(o))); if (m) got.push(m); } };
+  const big = { t: MSG.PAINT, id: 2, s: 'sarge', d: 'data:image/png;base64,' + 'Q'.repeat(PAINT_MAX_CHARS - 30) };
+  peerSend(conn, big);
+  peerSend(conn, { t: MSG.CHAT, text: 'あ'.repeat(4000) }); // 3-byte characters: still under the limit per piece
+  peerSend(conn, { t: MSG.PING, c: 1 });
+  assert.equal(got.length, 3);
+  assert.deepEqual(got[0], big);
+  assert.equal(got[1].text.length, 4000);
+  assert.equal(got[2].t, MSG.PING);
+  assert.equal(fatalPeerError({ type: 'message-too-big' }), false);
+  assert.equal(fatalPeerError({ type: 'network' }), true);
+});

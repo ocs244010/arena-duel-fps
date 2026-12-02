@@ -308,6 +308,8 @@ async function start(mode) {
       },
       onVotes: (v) => hud.votes(v, game),
       onMapChange: (m) => changeMap(game, m),
+      // the host runs another map than the one we loaded (the handshake fell back to the default): switch to it
+      onWelcome: (m) => { if (m.map && m.map !== game.mapName && !loadingMap) changeMap(game, { map: m.map, mode: m.mode || game.game.mode, rules: m.rules }); },
     });
     transport.onclose = () => stop('接続が切れました');
     cg.join(mode.bot && !mode.spectate ? { bot: true, botSkill: botSkill() } : {}); // ClientGame.join sends the protocol version and retries until WELCOME
@@ -317,7 +319,7 @@ async function start(mode) {
     hud.onVote = (v) => { if (cg) cg.sendVote(v); };
     hud.onReady = (r) => { if (cg) cg.sendReady(r); };
     hud.onLeave = () => stop('試合から退出しました');
-    running = true;
+    running = true; $('menu').classList.add('running'); quitArm(false);
     hud.show(); $('crosshair').classList.toggle('large', settings.bigCrosshair);
     if (!hostWaiting) { $('menu').classList.add('hidden'); if (!noLock) { input.lock(); input.onLockChange(input.locked); } }
     else status('ホスト中：下の招待コードを共有してください。相手が接続すると試合が始まります');
@@ -329,7 +331,7 @@ async function start(mode) {
 // The Input object is created once (its document listeners live for the page) and used by the live game.
 function ensureInput() {
   const firstTime = !input;
-  input = input || new Input(canvas, { sensitivity: settings.sens, bindings: settings.keys, requireLock: !noLock, keysAllowed: () => running && $('menu').classList.contains('hidden') && !hud.endVisible, onLockChange: (locked) => { $('click-to-play').classList.toggle('hidden', locked || !running || noLock || !$('menu').classList.contains('hidden') || hud.endVisible); }, onEscape: () => { if (running && !hud.endVisible) { $('menu').classList.remove('hidden'); $('menu').classList.add('in-match'); menuOpenedAt = performance.now(); $('click-to-play').classList.add('hidden'); status('メニューを開いています（試合は続いています）。設定を変えたら「試合に戻る」かEscで戻れます'); } }, onScoreboard: (s) => hud.scoreboard(s, cg), currentWeapon: () => cg && cg.predicted ? cg.predicted.weapon : 0, hasWeapon: (w) => cg && cg.predicted ? (cg.predicted.weapons & (1 << w)) !== 0 : true });
+  input = input || new Input(canvas, { sensitivity: settings.sens, bindings: settings.keys, requireLock: !noLock, keysAllowed: () => running && $('menu').classList.contains('hidden') && !hud.endVisible, onLockChange: (locked) => { $('click-to-play').classList.toggle('hidden', locked || !running || noLock || !$('menu').classList.contains('hidden') || hud.endVisible); }, onEscape: () => { if (running && !hud.endVisible) { $('menu').classList.remove('hidden'); $('menu').classList.add('in-match'); quitArm(false); menuOpenedAt = performance.now(); $('click-to-play').classList.add('hidden'); status('メニューを開いています（試合は続いています）。設定を変えたら「試合に戻る」かEscで戻れます'); } }, onScoreboard: (s) => hud.scoreboard(s, cg), currentWeapon: () => cg && cg.predicted ? cg.predicted.weapon : 0, hasWeapon: (w) => cg && cg.predicted ? (cg.predicted.weapons & (1 << w)) !== 0 : true });
   input.sensitivity = settings.sens;
   if (firstTime && isTouch) setupTouchControls(input, hud);
   return input;
@@ -364,10 +366,12 @@ async function changeMap(game, m) {
 function handshake(transport, name, ident = {}, extra = {}) {
   return new Promise((resolve) => {
     const prev = transport.onmessage;
-    const done = (v) => { transport.onmessage = prev; clearTimeout(t); resolve(v); };
-    const t = setTimeout(() => done({ map: DEFAULT_MAP, mode: 'duel' }), 8000);
+    const done = (v) => { transport.onmessage = prev; clearTimeout(t); clearInterval(retry); resolve(v); };
+    const t = setTimeout(() => done({ map: DEFAULT_MAP, mode: 'duel' }), 15000);
     transport.onmessage = (msg) => { if (msg && msg.t === MSG.WELCOME) done({ map: msg.map || DEFAULT_MAP, mode: msg.mode || 'duel' }); else if (msg && msg.t === MSG.KICK) done({ map: DEFAULT_MAP, mode: 'duel', kick: msg.reason || 'kicked' }); };
-    transport.send({ t: MSG.JOIN, name, v: PROTOCOL_VERSION, ld: 1, ...extra, ...(ident.skin ? { skin: ident.skin } : {}), ...(Number.isInteger(ident.color) ? { color: ident.color } : {}) });
+    const join = { t: MSG.JOIN, name, v: PROTOCOL_VERSION, ld: 1, ...extra, ...(ident.skin ? { skin: ident.skin } : {}), ...(Number.isInteger(ident.color) ? { color: ident.color } : {}) };
+    transport.send(join);
+    const retry = setInterval(() => transport.send(join), 1000); // a lost JOIN must not leave us waiting (the server answers duplicates with WELCOME)
   });
 }
 // The room (or server) already has its two players: offer to watch the match or to practise against a bot instead.
@@ -384,7 +388,13 @@ function roomFull(mode, reason) {
 }
 function normalizeWs(u) { if (!u) return defaultServer(); if (!/^wss?:\/\//.test(u)) u = 'ws://' + u; return u; }
 // Re-entrant: closing a browser-hosted session fires the local link's onclose synchronously, which lands here again.
-function stop(reason) { if (!running && !cg && !host) return; running = false; $('menu').classList.remove('in-match'); specId = null; if (renderer) renderer.freeCamera = null; hud.spectating(null); hud.hide(); $('menu').classList.remove('hidden'); $('click-to-play').classList.add('hidden'); $('btn-connect').onclick = connectHandler; status(reason); const c = cg, h = host; cg = null; host = null; if (c) c.close(); if (h) h.close(); }
+// "やめてホームに戻る": the first press asks again (a host leaving also ends the guest's match), the second leaves
+function quitArm(on) {
+  const b = $('btn-quit'); b.classList.toggle('confirm', on);
+  b.textContent = on ? (host ? 'もう一度押すとやめます（相手との接続も切れます）' : 'もう一度押すとやめます') : (host && !$('menu').classList.contains('in-match') ? '部屋を閉じてホームに戻る' : 'やめてホームに戻る');
+}
+$('btn-quit').onclick = () => { if (!$('btn-quit').classList.contains('confirm')) { quitArm(true); return; } quitArm(false); stop('ホームに戻りました'); };
+function stop(reason) { if (!running && !cg && !host) return; running = false; $('menu').classList.remove('in-match', 'running'); specId = null; if (renderer) renderer.freeCamera = null; hud.spectating(null); hud.hide(); $('menu').classList.remove('hidden'); $('click-to-play').classList.add('hidden'); $('btn-connect').onclick = connectHandler; status(reason); const c = cg, h = host; cg = null; host = null; if (c) c.close(); if (h) h.close(); }
 
 function onEvent(e, predicted) {
   if (!cg) return;

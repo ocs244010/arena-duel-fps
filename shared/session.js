@@ -83,7 +83,13 @@ export class GameSession {
         if (msg.v !== PROTOCOL_VERSION) { this.send(c, { t: MSG.KICK, reason: `protocol mismatch (server ${PROTOCOL_VERSION}, client ${msg.v})` }); c.link.close(); return; }
         // Already joined: the client did not get our WELCOME (lost packet on an unreliable P2P channel, or the JOIN retry
         // raced the reply). Resend WELCOME and INFO so it can complete the handshake; never add a second player.
-        if (c.joined || c.spectator) { this.sendWelcome(c); this.send(c, { t: MSG.INFO, info: this.info() }); return; }
+        if (c.joined || c.spectator) {
+          this.sendWelcome(c); this.send(c, { t: MSG.INFO, info: this.info() });
+          // the drawings sent with the first WELCOME may have gone to a client that was not listening yet (the guest's
+          // handshake only waits for WELCOME): hand them over once more when its game client joins
+          if (!c.paintsResent) { c.paintsResent = true; this.sendPaints(c); }
+          return;
+        }
         if (typeof msg.name !== 'string' && msg.name != null) return;
         // spectators: no player in the game, just snapshots (up to MAX_SPECTATORS at a time)
         if (msg.spectate) {

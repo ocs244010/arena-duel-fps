@@ -64,6 +64,11 @@ export class Bot {
     }
     const eye = [p.ps.origin[0], p.ps.origin[1], p.ps.origin[2] + p.ps.viewHeight];
     const enemy = this.pickEnemy(eye);
+    // A fresh start (either of us respawned, the match went from countdown to playing, a new round) is a new sighting:
+    // without this the bot, having watched the opponent through the frozen countdown, fired the instant the match
+    // started - its reaction delay had already elapsed on the old sighting.
+    const fresh = p.spawnTime + ':' + (enemy ? enemy.spawnTime + ':' + enemy.id : '') + ':' + g.match.state + ':' + (g.match.roundState || '') + ':' + (g.match.round || 0);
+    if (fresh !== this.freshKey) { this.freshKey = fresh; this.firstSeen = now; } // only the reaction clock restarts; what it knows stays
     const visible = this.perceive(enemy, eye);
 
     // royale: standing outside the safe zone with a goal that is also outside it -> pick a new (inside) goal now

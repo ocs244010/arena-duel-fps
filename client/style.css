@@ -154,6 +154,10 @@ button:hover { background: #26304a; } button.primary { background: var(--accent)
 /* in-match menu (Esc during a match): a resume button on top; the match-start controls are hidden until the match ends */
 #btn-resume { display: none; width: 100%; margin: 6px 0 10px; padding: 10px; font-size: 16px; }
 #menu.in-match #btn-resume { display: block; }
+/* leave the match / close the room: shown while a session runs (in-match menu, or the host waiting for a guest) */
+#btn-quit { display: none; width: 100%; margin: 0 0 12px; padding: 8px; font-size: 13px; }
+#menu.running #btn-quit { display: block; }
+#btn-quit.confirm { border-color: #e0524a; color: #ff8a80; }
 #menu.in-match .panel > label, #menu.in-match .panel > .row, #menu.in-match #p2p-panel, #menu.in-match #full-panel { display: none; }
 button:disabled, button:disabled:hover { opacity: 0.35; cursor: not-allowed; background: #1b2233; color: #fff; border-color: #3a4560; }
 details { margin: 8px 0; font-size: 13px; } summary { cursor: pointer; opacity: 0.8; letter-spacing: 1px; }
