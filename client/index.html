@@ -73,53 +73,69 @@
 <div id="menu">
   <div class="panel">
     <h1>ARENA DUEL</h1>
-    <p class="sub">Quake III風の1対1 · 60Hzサーバー判定 · ラグ補正付きの射撃判定</p>
+    <p class="sub">1対1で撃ち合うアリーナFPS。友達とルームコードで対戦するか、ボットと練習できます</p>
     <button id="btn-resume" class="primary">試合に戻る（Esc）</button>
     <button id="btn-quit">やめてホームに戻る</button>
-    <label>名前 <input id="name" maxlength="24" value=""></label>
-    <label>サーバー <input id="server" value=""></label>
-    <label>ステージ <select id="map"></select><span id="map-blurb" class="blurb"></span></label>
-    <label>モード <select id="mode"><option value="duel">デュエル</option><option value="arena">アリーナ</option></select><span id="mode-blurb" class="blurb"></span></label>
-    <label>動き <select id="physics"><option value="vq3">VQ3</option><option value="cpm">CPM</option></select><span id="physics-blurb" class="blurb"></span></label>
-    <label>ボット <select id="bot-skill"><option value="easy">かんたん</option><option value="normal">ふつう</option><option value="hard">むずかしい</option><option value="pro">プロ</option></select><span class="blurb">練習相手の強さ（反応速度・狙いの正確さ・回避）</span></label>
-    <div class="row">
-      <button id="btn-connect" class="primary">サーバーに接続</button>
-      <button id="btn-practice">ボットと練習</button>
+    <button id="btn-connect" class="gone" tabindex="-1">接続</button>
+    <input id="server" type="hidden" value="">
+    <div class="menu-sec pre">
+      <label>名前 <input id="name" maxlength="24" value=""></label>
     </div>
-    <details id="p2p-panel"><summary>ルームコードで直接対戦（サーバー不要）</summary>
-      <div class="row"><button id="btn-host">部屋を作る</button><input id="room" placeholder="ルームコード" maxlength="12" autocapitalize="characters" spellcheck="false"><button id="btn-join">参加</button></div>
+    <div class="menu-sec pre" id="p2p-panel">
+      <div class="sec-h">友達と対戦</div>
+      <p class="sec-help">どちらか1人が「部屋を作る」を押し、出てきたコードを相手に送ります。相手はコードを入れて「参加」を押します</p>
+      <div class="row"><button id="btn-host" class="primary">部屋を作る</button><input id="room" placeholder="コードを入力" maxlength="12" autocapitalize="characters" spellcheck="false"><button id="btn-join">参加</button></div>
       <div id="room-box" class="hidden">ルームコード <b id="room-code"></b> <button id="btn-copy-room">コードをコピー</button><button id="btn-copy-room-link">リンクをコピー</button></div>
       <div id="p2p-status"></div>
-      <details><summary>手動で接続（ルームコードでつながらないとき）</summary>
+      <details><summary>ルームコードでつながらないとき（手動で接続）</summary>
+        <p class="sec-help">部屋を作る人が「手動で部屋を作る」を押して出てきた長いコードを相手に送り、相手はそれを下の欄に貼って「コードで参加」。相手から返ってきたコードを貼って、もう一度「コードで参加」を押します</p>
         <div class="row"><button id="btn-host-manual">手動で部屋を作る</button><button id="btn-join-manual">コードで参加</button></div>
         <textarea id="p2p-code" placeholder="招待コード / 返答コード" rows="3"></textarea>
         <div class="row"><button id="btn-copy-link" class="hidden">招待リンクをコピー</button><button id="btn-copy-code" class="hidden">コードをコピー</button></div>
       </details>
-    </details>
-    <details id="settings"><summary>設定</summary>
+    </div>
+    <div class="menu-sec pre">
+      <div class="sec-h">ひとりで練習</div>
+      <div class="row"><select id="bot-skill"><option value="easy">かんたん</option><option value="normal">ふつう</option><option value="hard">むずかしい</option><option value="pro">プロ</option></select><button id="btn-practice">ボットと練習</button></div>
+      <span class="blurb">ボットの強さ（反応の速さ・狙いの正確さ）</span>
+    </div>
+    <div class="menu-sec pre">
+      <div class="sec-h">試合のルール <span class="sec-note">部屋を作る人と、練習のときに使われます</span></div>
+      <label>ステージ <select id="map"></select><span id="map-blurb" class="blurb"></span></label>
+      <label>モード <select id="mode"><option value="duel">デュエル</option><option value="arena">アリーナ</option></select><span id="mode-blurb" class="blurb"></span></label>
+      <label>武器 <select id="loadout"><option value="all">全部使える</option><option value="ak">AKだけ</option><option value="sr">SRだけ</option><option value="handgun">ハンドガンだけ</option><option value="knife">ナイフだけ</option></select><span id="loadout-blurb" class="blurb"></span></label>
+      <label>動き <select id="physics"><option value="vq3">VQ3（標準）</option><option value="cpm">CPM（空中で曲がれる）</option></select><span id="physics-blurb" class="blurb"></span></label>
+    </div>
+    <details id="settings" class="menu-sec"><summary class="sec-h">設定（見た目・マウス・画面）</summary>
       <div class="ident">
         <canvas id="skin-preview" width="96" height="128" title="相手から見たあなたのキャラ"></canvas>
         <div class="ident-col">
-          <label>見た目 <select id="skin"></select><span id="skin-blurb" class="blurb"></span></label>
+          <select id="skin" class="gone"></select><span id="skin-blurb" class="blurb"></span>
           <label>色 <span id="colors" class="palette"></span><span id="color-name" class="blurb"></span></label>
           <div class="row"><button id="btn-paint">キャラに絵を描く</button></div>
           <span id="paint-note" class="blurb"></span>
         </div>
       </div>
       <label>マウス感度 <input id="sens" type="range" min="1" max="20" step="0.5" value="5"><span id="sens-v">5</span></label>
+      <span class="blurb set-help">マウスを動かしたときの振り向く速さ。大きいほど少しの動きで大きく向きが変わる</span>
       <label>視野角 <input id="fov" type="range" min="80" max="130" step="1" value="100"><span id="fov-v">100</span></label>
+      <span class="blurb set-help">画面に映る範囲の広さ（度）。大きいほど周りが見えるが、遠くの物は小さく見える</span>
       <label>音量 <input id="vol" type="range" min="0" max="1" step="0.05" value="0.8"></label>
-      <label><input id="opt-lite" type="checkbox"> 軽量モード <span class="blurb">動作の軽さを優先（光の演出・ぼかし効果を省き、解像度を抑える）。オフで高画質</span></label>
-      <label>描画解像度 <input id="opt-scale" type="range" min="50" max="100" step="5"> <span id="opt-scale-v"></span> <span class="blurb">下げるほど軽くなる（画面は少しぼやける）</span></label>
-      <label><input id="opt-cshair" type="checkbox"> 照準を大きくする</label>
-      <label><input id="opt-interp" type="range" min="1" max="4" step="1" value="2"> 補間（スナップショット数）</label>
+      <label><input id="opt-cshair" type="checkbox"> 照準を大きくする <span class="blurb">画面の真ん中の狙いの印を大きく表示する</span></label>
+      <label><input id="opt-lite" type="checkbox"> 軽量モード <span class="blurb">動作の軽さを優先（光の演出・ぼかし効果を省き、解像度を抑える）。カクつくときはオン、きれいな画面で遊ぶならオフ</span></label>
+      <details id="adv-panel"><summary>詳細設定（ふつうは変えなくてOK）</summary>
+        <label>描画解像度 <input id="opt-scale" type="range" min="50" max="100" step="5"> <span id="opt-scale-v"></span></label>
+        <span class="blurb set-help">軽量モードのときの画面の細かさ。下げるほど軽くなるが、少しぼやける</span>
+        <label>相手の動きのなめらかさ <input id="opt-interp" type="range" min="1" max="4" step="1" value="2"><span id="opt-interp-v"></span></label>
+        <span class="blurb set-help">相手の動きを何コマ分ためてから表示するか。大きいほど通信が不安定でもカクつきにくいが、相手の表示が少し遅れる（おすすめ: 2）</span>
+      </details>
       <details id="keys-panel"><summary>キー設定</summary>
         <table id="keys"></table>
         <div class="row"><button id="keys-reset">初期設定に戻す</button></div>
         <div id="keys-hint" class="blurb">変えたい操作をクリックして、キーかマウスボタンを押してください（Escで取り消し）</div>
       </details>
     </details>
-    <p id="help" class="help">WASD 移動 · SPACE ジャンプ · 左CTRL しゃがむ · 左クリック 撃つ · 右クリック 構える · 1-4 / ホイール 武器 · TAB スコア · Esc メニュー</p>
+    <p id="help" class="help">操作: WASD 移動 · SPACE ジャンプ · 左CTRL しゃがむ · 左クリック 撃つ · 右クリック 構える（SRはスコープ）· 1〜4 / ホイール 武器の持ち替え · TAB 点数表 · Esc メニュー</p>
     <div id="full-panel" class="hidden"><p id="full-text"></p><div class="row"><button id="btn-full-watch" class="primary">観戦する</button><button id="btn-full-practice">ボットと練習</button></div></div>
     <div id="menu-status"></div>
   </div>

@@ -480,7 +480,7 @@ export class AudioEngine {
 
   // ---------- player body cues ----------
   bodyBus(local) { return local ? 'player' : 'enemy'; }
-  skinFor(id, cg) { const p = cg && cg.game && cg.game.players && cg.game.players.get(id); if (!p) return 'sarge'; return p.skin || Object.keys(SKIN_VOICE_PITCH).find((k) => String(p.name || '').toLowerCase().includes(k)) || 'sarge'; }
+  skinFor(id, cg) { const p = cg && cg.game && cg.game.players && cg.game.players.get(id); if (!p) return 'sarge'; return SKIN_VOICE_PITCH[p.skin] ? p.skin : 'sarge'; } // the plain body uses the default voice set
   pitchFor(id, cg) { // bots carry no skin field: their name is their skin (Sarge / Visor / Anarki), like the renderer does
     const p = cg && cg.game && cg.game.players && cg.game.players.get(id); if (!p) return 1;
     const skin = p.skin || Object.keys(SKIN_VOICE_PITCH).find((k) => String(p.name || '').toLowerCase().includes(k));

@@ -103,23 +103,23 @@ test('the physics rule reaches pmove through the Game and the session sends it i
   const s = new GameSession(testbox, { rules: { warmup: 0, physics: 'cpm' } });
   const out = []; const link = { onmessage: null, onclose: null, close() {}, send: (o) => out.push(o) };
   s.attach(link);
-  link.onmessage({ t: MSG.JOIN, name: 'A', v: PROTOCOL_VERSION, skin: 'visor', color: 3 });
+  link.onmessage({ t: MSG.JOIN, name: 'A', v: PROTOCOL_VERSION, skin: 'plain', color: 3 });
   const welcome = out.find((m) => m.t === MSG.WELCOME);
   assert.equal(welcome.rules.physics, 'cpm');
   assert.equal(s.game.rules.physics, 'cpm');
   // identity: echoed in the snapshot for everyone; invalid values mean the defaults (no sk / col fields)
   let snap = s.game.snapshot().players.find((p) => p.id === welcome.id);
-  assert.equal(snap.sk, 'visor'); assert.equal(snap.col, 3);
+  assert.equal(snap.sk, 'plain'); assert.equal(snap.col, 3);
   const out2 = []; const link2 = { onmessage: null, onclose: null, close() {}, send: (o) => out2.push(o) };
   s.attach(link2);
   link2.onmessage({ t: MSG.JOIN, name: 'B', v: PROTOCOL_VERSION, skin: 'bogus', color: 99 });
   const w2 = out2.find((m) => m.t === MSG.WELCOME);
   snap = s.game.snapshot().players.find((p) => p.id === w2.id);
   assert.equal(snap.sk, undefined); assert.equal(snap.col, undefined);
-  assert.ok(PLAYER_SKINS.length === 3 && PLAYER_COLORS.length === 9);
+  assert.ok(PLAYER_SKINS.length === 1 && PLAYER_COLORS.length === 9);
   // the identity survives a map change (the session rebuilds its Game with the same players)
   await s.changeMap('tight_deck', 'arena');
   snap = s.game.snapshot().players.find((p) => p.id === welcome.id);
-  assert.equal(snap.sk, 'visor'); assert.equal(snap.col, 3);
+  assert.equal(snap.sk, 'plain'); assert.equal(snap.col, 3);
   assert.equal(s.game.rules.physics, 'cpm');
 });

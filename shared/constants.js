@@ -39,6 +39,15 @@ export const WEAPON_NAMES = ['none', 'knife', 'ak', 'handgun', 'grenade', 'rocke
 // spawn loadout / key order: 1 Handgun, 2 AK, 3 SR, 4 Knife
 export const ACTIVE_WEAPONS = [WEAPONS.SHOTGUN, WEAPONS.MACHINEGUN, WEAPONS.RAIL, WEAPONS.GAUNTLET];
 export const WEAPON_ORDER = ACTIVE_WEAPONS;
+// Weapon rule chosen by whoever sets up the match (rules.loadout): which weapons everyone spawns with. Each single-gun
+// rule keeps the knife as a backup. 'all' is the original 4-weapon loadout.
+export const LOADOUTS = {
+  all: ACTIVE_WEAPONS,
+  ak: [WEAPONS.MACHINEGUN, WEAPONS.GAUNTLET],
+  sr: [WEAPONS.RAIL, WEAPONS.GAUNTLET],
+  handgun: [WEAPONS.SHOTGUN, WEAPONS.GAUNTLET],
+  knife: [WEAPONS.GAUNTLET],
+};
 
 export const WEAPON_DEFS = {
   [WEAPONS.GAUNTLET]: { name: 'Knife', key: 'knife', damage: 45, refire: 400, range: 34, hitscan: true, melee: true, ammoStart: -1 },
@@ -112,14 +121,14 @@ export const CPM = { airstopaccelerate: 2.5, aircontrol: 150, airwishspeed: 30, 
 // Player identity (menu Settings): a skin (the models live in client/render/playermodel.js; this list is what the
 // session accepts in JOIN) and a colour from a Q3-like palette (color1): the model's stripe / visor emissive, the
 // rail trail and the HUD name use it, so the opponent recognises you. Bots keep their name-derived skin and no colour.
-export const PLAYER_SKINS = ['sarge', 'visor', 'anarki'];
+export const PLAYER_SKINS = ['plain']; // one skin: the plain white body (drawn on with キャラに絵を描く)
 export const PLAYER_COLORS = [
   { name: 'red', hex: 0xff3b3b }, { name: 'orange', hex: 0xff8a2a }, { name: 'yellow', hex: 0xffd23a }, { name: 'green', hex: 0x5cff6a },
   { name: 'cyan', hex: 0x3cf2ff }, { name: 'blue', hex: 0x4ab3ff }, { name: 'purple', hex: 0x9d5cff }, { name: 'magenta', hex: 0xff4ae0 }, { name: 'white', hex: 0xf4f6ff },
 ];
 export const playerColorHex = (i, fallback) => (Number.isInteger(i) && PLAYER_COLORS[i] ? PLAYER_COLORS[i].hex : fallback);
 // Practice bot difficulty tiers (menu labels -> Bot skill)
-export const BOT_TIERS = { easy: 0.3, normal: 0.6, hard: 0.8, pro: 0.95 };
+export const BOT_TIERS = { easy: 0.12, normal: 0.4, hard: 0.62, pro: 0.82 }; // lowered (v2): every tier hits about half as often as before
 
 export const BUTTONS = { ATTACK: 1, JUMP: 2, CROUCH: 4, ZOOM: 8 };
 

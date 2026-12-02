@@ -2,15 +2,8 @@
 // procedurally from the interpolated snapshot state (Q3 bbox: feet at -24, head at +32; the origin is at the hips).
 //   skeleton   root (yaw) -> legs [pelvis, hips -> knees -> boots] (turn toward the movement direction)
 //                         -> torso (lean / twist / pitch) [chest, pads, head] -> gunRig (aim pitch) [both arms, weapon]
-//   dressing   the skeleton is the same for every skin; dress(skin) hangs that skin's parts on it and merges each
-//              bone's parts into one mesh per material (~25 draw calls a player instead of ~50):
-//                sarge  marine: helmet + visor slit, chest armour with the emblem light, round shoulder pads, belt
-//                       with pouches, gloves, heavy boots, backpack with two lights
-//                visor  cyborg: full helmet with a wide glowing visor band, angular chest / shoulder / thigh plates,
-//                       glowing seams down the arms, legs and spine, a power cell on the back
-//                anarki punk: bare head with goggles on the forehead and a tall hair crest, open jacket over a bare
-//                       chest, small shoulders, knee pads, heavy boots
-//              the identity colour (menu pick / snapshot col) is the visor glow, the seams / lights and the chest stripe
+//   dressing   dress() hangs the plain white body (a smooth mannequin, no gear, no face) on the skeleton and merges
+//              each bone's parts into one mesh per material; the player paints over it (client/skinpaint.js)
 //   animation  run cycle scaled by speed with strafe / backpedal variants, torso lean into the velocity, strafe roll,
 //              idle breathing, jump tuck / fall reach, landing dip, crouch pose + crouch walk, torso + head pitch aim,
 //              two-bone IK keeps the hands on the held weapon (the same mesh as the first-person view): both hands
@@ -28,10 +21,8 @@ import { runPose, bladeBlur, ease } from './anim.js';
 
 // ---------- skins ----------
 const SKINS = {
-  // sRGB-ish albedo (the textures multiply by ~0.8): kept bright, Q3 player skins are lit like fullbright sprites
-  sarge: { base: [0.66, 0.68, 0.44], plate: [0.84, 0.80, 0.66], suit: [0.40, 0.38, 0.33], flesh: [0.86, 0.66, 0.50], face: true },
-  visor: { base: [0.80, 0.86, 0.94], plate: [0.94, 0.96, 1.0], suit: [0.34, 0.38, 0.48], flesh: [0.36, 0.40, 0.48], face: false },
-  anarki: { base: [0.90, 0.28, 0.74], plate: [0.50, 0.46, 0.56], suit: [0.32, 0.26, 0.36], flesh: [0.88, 0.76, 0.72], face: true },
+  // the only skin: a smooth white humanoid with no gear and no face - a blank canvas for the player's own drawing
+  plain: { base: [0.93, 0.93, 0.92], plate: [0.93, 0.93, 0.92], suit: [0.93, 0.93, 0.92], flesh: [0.93, 0.93, 0.92], face: false, plain: true },
 };
 export const SKIN_NAMES = Object.keys(SKINS);
 export const SKIN_PALETTE = SKINS; // read-only palette for the menu preview
@@ -40,53 +31,6 @@ export function skinFor(name, id = 0) {
   return SKIN_NAMES[h % SKIN_NAMES.length];
 }
 
-const hash = (x, y, s = 0) => { const v = Math.sin(x * 12.9898 + y * 78.233 + s * 37.719) * 43758.5453; return v - Math.floor(v); };
-function vnoise(x, y, scale, seed = 0) {
-  const xs = x / scale, ys = y / scale, x0 = Math.floor(xs), y0 = Math.floor(ys), fx = xs - x0, fy = ys - y0;
-  const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-  const a = hash(x0, y0, seed), b = hash(x0 + 1, y0, seed), c = hash(x0, y0 + 1, seed), d = hash(x0 + 1, y0 + 1, seed);
-  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
-}
-const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
-function paint(size, fn, linear = false) {
-  const c = document.createElement('canvas'); c.width = c.height = size; const ctx = c.getContext('2d');
-  const img = ctx.createImageData(size, size); const d = img.data; const px = [0, 0, 0];
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { fn(px, x, y, x / size, y / size); const i = (y * size + x) * 4; d[i] = clamp01(px[0]) * 255; d[i + 1] = clamp01(px[1]) * 255; d[i + 2] = clamp01(px[2]) * 255; d[i + 3] = 255; }
-  ctx.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = linear ? THREE.NoColorSpace : THREE.SRGBColorSpace; t.anisotropy = 4; return t;
-}
-const stripe = (v) => v > 0.42 && v < 0.52; // the team stripe band on armour parts (v across each face)
-const SKIN_TEX = {};
-function skinTextures(name) {
-  if (SKIN_TEX[name]) return SKIN_TEX[name];
-  const sk = SKINS[name], seed = name.length * 3, S = 128;
-  // armour: four bevelled plates with a rivet in each corner, worn edges, grime, a dark recess for the stripe
-  const armor = paint(S, (px, x, y, u, v) => {
-    const gx = (u * 2) % 1, gy = (v * 2) % 1, edge = Math.min(gx, 1 - gx, gy, 1 - gy);
-    const bevel = edge < 0.04 ? 0.5 + edge * 8 : 1;
-    const plate = (hash(Math.floor(u * 2), Math.floor(v * 2), seed) - 0.5) * 0.25;
-    const rx = Math.min(gx, 1 - gx) * S / 2, ry = Math.min(gy, 1 - gy) * S / 2, rivet = Math.hypot(rx - 6, ry - 6) < 2.4 ? 1.4 : 1;
-    const wear = vnoise(x * 0.4 + y, y * 0.06, 4, seed + 1) > 0.8 ? 0.3 : 0, grime = vnoise(x, y, 22, seed + 2) * 0.3;
-    let k = (0.85 + plate - grime + wear) * bevel * rivet;
-    if (stripe(v)) k *= 0.35; // recessed stripe: the emissive carries it
-    px[0] = sk.base[0] * k; px[1] = sk.base[1] * k; px[2] = sk.base[2] * k;
-  });
-  const emissive = paint(S, (px, x, y, u, v) => { const k = stripe(v) ? 0.8 + vnoise(x, y, 6, seed + 5) * 0.2 : 0; px[0] = px[1] = px[2] = k; });
-  // plate: brushed light metal, scratches, no stripe
-  const plate = paint(S, (px, x, y, u, v) => {
-    const brush = vnoise(x, y * 8, 5, seed + 3) * 0.2, scratch = vnoise(x * 0.3 + y, y * 0.05, 5, seed + 4) > 0.83 ? 0.25 : 0;
-    const gx = u, gy = v, edge = Math.min(gx, 1 - gx, gy, 1 - gy), bevel = edge < 0.05 ? 0.6 : 1;
-    const k = (0.75 + brush + scratch - vnoise(x, y, 30, seed + 6) * 0.2) * bevel;
-    px[0] = sk.plate[0] * k; px[1] = sk.plate[1] * k; px[2] = sk.plate[2] * k;
-  });
-  // suit: ribbed dark undersuit
-  const suit = paint(S, (px, x, y, u, v) => {
-    const rib = 0.8 + Math.sin(v * Math.PI * 24) * 0.18, n = vnoise(x, y, 9, seed + 7) * 0.2;
-    const k = rib + n;
-    px[0] = sk.suit[0] * k; px[1] = sk.suit[1] * k; px[2] = sk.suit[2] * k;
-  });
-  return (SKIN_TEX[name] = { armor, emissive, plate, suit });
-}
 // ---------- player paint (the player's own drawing over the skin) ----------
 // Every paintable part (armour / plate / undersuit / flesh, not the glowing visor parts) gets a second UV set, `paintUv`,
 // into one PAINT_SIZE x PAINT_SIZE atlas: each part's triangles are grouped by their dominant axis and projected onto
@@ -165,16 +109,10 @@ const SKIN_MATS = {};
 export function skinMaterials(name, color) {
   const key = name + ':' + color;
   if (SKIN_MATS[key]) return SKIN_MATS[key];
-  const sk = SKINS[name], t = skinTextures(name);
-  const m = {
-    // metalness stays low (no environment map: metals would only go black); the constant light map is the Q3
-    // light-grid ambient, so the silhouette never sinks into a dark corner
-    armor: new THREE.MeshStandardMaterial({ map: t.armor, emissiveMap: t.emissive, emissive: new THREE.Color(color), emissiveIntensity: 1.0, lightMap: ambientLightMap(), lightMapIntensity: MODEL_AMBIENT, roughness: 0.5, metalness: 0.25 }),
-    plate: new THREE.MeshStandardMaterial({ map: t.plate, lightMap: ambientLightMap(), lightMapIntensity: MODEL_AMBIENT, roughness: 0.4, metalness: 0.3 }),
-    suit: new THREE.MeshStandardMaterial({ map: t.suit, lightMap: ambientLightMap(), lightMapIntensity: MODEL_AMBIENT, roughness: 0.85, metalness: 0.1 }),
-    flesh: new THREE.MeshStandardMaterial({ color: new THREE.Color(...sk.flesh), lightMap: ambientLightMap(), lightMapIntensity: MODEL_AMBIENT, roughness: 0.75, metalness: 0.0 }),
-    visor: new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.3) }),
-  };
+  const sk = SKINS[name] || SKINS.plain;
+  // one smooth matte white for every part ("visor" role: unused by the plain body, kept for the shared role table)
+  const white = () => new THREE.MeshStandardMaterial({ color: new THREE.Color(...sk.base), lightMap: ambientLightMap(), lightMapIntensity: MODEL_AMBIENT, roughness: 0.62, metalness: 0.0 });
+  const m = { armor: white(), plate: white(), suit: white(), flesh: white(), visor: new THREE.MeshBasicMaterial({ color: 0x15171a }) };
   for (const r of PAINT_ROLES) makePaintable(m[r]);
   return (SKIN_MATS[key] = m);
 }
@@ -289,63 +227,7 @@ export class PlayerModel {
     const ROLE = new Map([[M.armor, 'armor'], [M.plate, 'plate'], [M.suit, 'suit'], [M.flesh, 'flesh'], [M.visor, 'visor']]);
     const mesh = (parent, g, m, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.scale.set(sx, sy, sz); o.rotation.set(rx, ry, rz); o.userData.role = ROLE.get(m); o.userData.deco = true; parent.add(o); return o; };
     const kneeL = this.hipL.userData.knee, kneeR = this.hipR.userData.knee, elR = this.armR.userData.elbow, elL = this.armL.userData.elbow;
-    // ---- common: pelvis, thighs, shins, upper arms, forearms, neck ----
-    mesh(this.legs, bx(10, 13, 7), M.suit, 0, 0, 2);
-    for (const [hip, knee, side] of [[this.hipL, kneeL, 1], [this.hipR, kneeR, -1]]) {
-      mesh(hip, zcyl(3.0, 3.4, 11), M.suit, 0, 0, -5.5);
-      mesh(knee, zcyl(2.3, 2.7, 10), M.suit, 0, 0, -5);
-      if (skin === 'visor') { // angular thigh / shin plates, a glowing seam down the outside of the leg
-        mesh(hip, plateGeo(4, 6.6, 8, 0.6), M.plate, 2.4, 0, -5); mesh(hip, bx(0.6, 0.8, 7), M.visor, 0.8, side * 3.4, -5.5);
-        mesh(knee, plateGeo(3, 5, 7, 0.5), M.plate, 2.5, 0, -5); mesh(knee, zsph(2.6), M.plate, 0.5, 0, 0);
-        mesh(knee, bx(7.5, 5, 3), M.plate, 1.4, 0, -11.3); mesh(knee, bx(3, 5.4, 2), M.suit, -1, 0, -10.5); mesh(knee, bx(2.5, 5.2, 1.2), M.visor, 3.6, 0, -10.9);
-      } else if (skin === 'anarki') { // bare thighs (jeans-dark suit), knee pads, big boots with a plate toe
-        mesh(hip, bx(3.2, 6.6, 6.5), M.suit, 2.2, 0, -5); mesh(hip, bx(2, 4, 1.4), M.armor, 2.5, side * 1.5, -2);
-        mesh(knee, zsph(3.1, 10, 7), M.plate, 0.6, 0, 0.2, 1, 1, 0.8);
-        mesh(knee, bx(8.5, 5.8, 4), M.suit, 1.6, 0, -11); mesh(knee, bx(3.5, 6, 2.2), M.plate, 4.6, 0, -11.6); mesh(knee, bx(3, 6, 1.6), M.armor, -1.5, 0, -8.8);
-      } else { // sarge: armoured thigh + shin guard, round knee, heavy boot with a heel
-        mesh(hip, plateGeo(3.6, 6.8, 7, 0.6), M.armor, 2.2, 0, -5); mesh(hip, zsph(2.9), M.plate, 0, 0, -11);
-        mesh(knee, plateGeo(2.8, 5.2, 8, 0.5), M.armor, 2.3, 0, -5.5);
-        mesh(knee, bx(8.5, 5.6, 3.6), M.plate, 1.7, 0, -11.3); mesh(knee, bx(3, 6, 2.2), M.suit, -1.2, 0, -10.4); mesh(knee, bx(2, 5.8, 1.2), M.armor, 4.2, 0, -9.8);
-      }
-    }
-    for (const [sh, el, side] of [[this.armR, elR, -1], [this.armL, elL, 1]]) {
-      mesh(sh, zcyl(2.4, 2.8, 10), M.suit, 0, 0, -5);
-      if (skin === 'visor') { mesh(sh, zsph(3.2, 10, 7), M.plate, 0, 0, -0.5, 1, 1, 0.7); mesh(el, zcyl(2.0, 2.4, 10), M.suit, 0, 0, -5); mesh(el, plateGeo(3, 3, 7, 0.5), M.plate, 1.6, 0, -5.5); mesh(el, bx(0.6, 0.8, 6), M.visor, 2.6, side * 1.2, -5.5); mesh(el, bx(3.2, 3.4, 3.6), M.plate, 0, 0, -11.2); }
-      else if (skin === 'anarki') { mesh(sh, zsph(2.5), M.armor, 0, 0, -0.3); mesh(el, zcyl(2.0, 2.4, 10), M.flesh, 0, 0, -5); mesh(el, zcyl(2.4, 2.4, 2, 8), M.plate, 0, 0, -9.2); mesh(el, bx(3.2, 3.4, 3.6), M.suit, 0, 0, -11.2); }
-      else { mesh(sh, zsph(2.5), M.suit, 0, 0, -10); mesh(el, zcyl(2.0, 2.4, 10), M.armor, 0, 0, -5); mesh(el, bx(3.4, 3.6, 3.8), M.plate, 0, 0, -11.2); mesh(el, bx(1.4, 3.8, 1.2), M.armor, 1.4, 0, -9.6); }
-    }
-    mesh(this.torso, zcyl(2.2, 2.4, 4), M.suit, 0, 0, 20);   // neck
-    // ---- skin-specific torso / head ----
-    if (skin === 'visor') {
-      mesh(this.torso, zcyl(6, 5.4, 7), M.suit, 0, 0, 3.5, 0.9, 1.25, 1); mesh(this.torso, zcyl(7.2, 6.3, 12), M.armor, 0, 0, 12.5, 0.85, 1.3, 1);
-      mesh(this.torso, plateGeo(3, 11, 9, 0.8), M.plate, 6, 0, 12.5, 1, 1, 1, 0, -0.15, 0); mesh(this.torso, plateGeo(2.4, 4, 3, 0.4), M.plate, 7.4, 0, 8, 1, 1, 1, 0, 0.5, 0);   // angular chest plates
-      mesh(this.torso, bx(1, 3.2, 1.2), M.visor, 7.8, 0, 14); mesh(this.torso, bx(1, 0.8, 9), M.visor, -6.8, 0, 12);                             // chest light, spine seam
-      mesh(this.torso, plateGeo(5, 8, 7, 0.6), M.armor, -6.2, 0, 12); mesh(this.torso, bx(1, 2, 2), M.visor, -8.9, 0, 12);                       // power cell
-      for (const s of [1, -1]) { mesh(this.torso, plateGeo(6, 5, 3.6, 0.7), M.plate, 0, s * 9.8, 17.6, 1, 1, 1, s * 0.35, 0, 0); mesh(this.torso, bx(3, 0.8, 0.8), M.visor, 0, s * 12, 16.6); }  // angular shoulder pads + lights
-      mesh(this.legs, bx(11, 14, 2.6), M.plate, 0, 0, 5); mesh(this.legs, bx(2, 3.4, 2), M.visor, 5.6, 0, 5); for (const s of [1, -1]) mesh(this.legs, plateGeo(3, 5, 4, 0.5), M.plate, 4.3, s * 4, 1.2);
-      mesh(this.head, zsph(5.4, 14, 10), M.plate, 0, 0, 0.2, 1, 0.98, 1.1); this.headMesh = null;                                              // full helmet
-      mesh(this.head, bx(2, 8.4, 2.6), M.visor, 4.3, 0, 1); for (const s of [1, -1]) mesh(this.head, bx(3.2, 1.6, 2.6), M.visor, 2.4, s * 4.6, 1, 1, 1, 1, 0, 0, s * 0.9); // wrap-around visor band
-      mesh(this.head, bx(2, 6.4, 1.4), M.plate, 4.5, 0, 3); mesh(this.head, bx(2.2, 5.8, 2.6), M.suit, 3.4, 0, -3); mesh(this.head, bx(1.2, 1.2, 4), M.plate, -3, 4, 3, 1, 1, 1, 0.3, 0, 0);  // brow, jaw, antenna
-    } else if (skin === 'anarki') {
-      mesh(this.torso, zcyl(5.8, 5.2, 7), M.suit, 0, 0, 3.5, 0.9, 1.2, 1); mesh(this.torso, zcyl(6.6, 5.8, 12), M.flesh, 0, 0, 12.5, 0.8, 1.2, 1); // waist, bare chest
-      mesh(this.torso, bx(0.8, 4, 6), M.visor, 5.2, 0, 13);                                                                                    // chest tattoo light
-      for (const s of [1, -1]) { mesh(this.torso, plateGeo(2.2, 5.5, 13, 0.5), M.armor, 5.2, s * 5.2, 12, 1, 1, 1, 0, 0, s * 0.45); mesh(this.torso, bx(2, 4, 2), M.armor, 4.2, s * 6.8, 18.6, 1, 1, 1, 0, 0, s * 0.3); } // open jacket flaps + collar
-      mesh(this.torso, plateGeo(3, 11, 13, 0.6), M.armor, -5.8, 0, 12); mesh(this.torso, bx(1.5, 5, 1.2), M.armor, -7.2, 0, 12);                 // jacket back
-      mesh(this.legs, bx(11, 14, 2.4), M.plate, 0, 0, 5); mesh(this.legs, bx(2, 3.4, 2), M.visor, 5.6, 0, 5); mesh(this.legs, bx(3, 2, 4), M.suit, -3, 6.5, 2); // belt, buckle, pouch
-      this.headMesh = mesh(this.head, zsph(5, 12, 9), M.flesh, 0, 0, 0, 1, 0.95, 1.08);
-      for (let i = 0; i < 6; i++) { const h = 3 + Math.sin((i + 0.5) / 6 * Math.PI) * 3; mesh(this.head, bx(1.3, 1.5, h), M.armor, -3.6 + i * 1.45, 0, 4.6 + h / 2); } // hair crest
-      mesh(this.head, bx(1.6, 7, 1.8), M.plate, 4.2, 0, 2.6); for (const s of [1, -1]) mesh(this.head, zcyl(1.1, 1.1, 1, 10), M.visor, 4.8, s * 1.9, 2.6, 1, 1, 1, 0, Math.PI / 2, 0); // goggles on the forehead
-      mesh(this.head, bx(2, 5.2, 2), M.flesh, 3.8, 0, -3.2); mesh(this.head, bx(1.2, 1.2, 1.6), M.plate, 0.5, 5.1, 0.5);                       // chin, ear stud
-    } else { // sarge
-      mesh(this.torso, zcyl(6.2, 5.4, 7), M.suit, 0, 0, 3.5, 0.9, 1.25, 1); mesh(this.torso, zcyl(7.4, 6.4, 12), M.armor, 0, 0, 12.5, 0.85, 1.3, 1);
-      mesh(this.torso, plateGeo(2.8, 10, 8, 0.7), M.plate, 6.2, 0, 12.5); mesh(this.torso, bx(1.2, 4, 3), M.visor, 7.5, 0, 14);                  // breastplate + emblem light
-      mesh(this.torso, bx(4, 9, 8), M.suit, -6.4, 0, 12); mesh(this.torso, bx(1, 2, 1.4), M.visor, -8.6, 2.5, 14); mesh(this.torso, bx(1, 2, 1.4), M.visor, -8.6, -2.5, 14); mesh(this.torso, bx(1, 1, 5), M.plate, -7, -3.5, 18.5); // backpack + lights + antenna
-      mesh(this.torso, zsph(4.4, 10, 7), M.armor, 0, 9.6, 17.2, 1, 1.15, 0.75); mesh(this.torso, zsph(4.4, 10, 7), M.armor, 0, -9.6, 17.2, 1, 1.15, 0.75); // shoulder pads
-      mesh(this.legs, bx(11, 14, 2.6), M.plate, 0, 0, 5); mesh(this.legs, bx(2, 3.4, 2), M.visor, 5.6, 0, 5); for (const s of [1, -1]) { mesh(this.legs, bx(3, 6, 4), M.armor, 4.5, s * 4.5, 1.5); mesh(this.legs, bx(3, 2.6, 3), M.suit, 0, s * 6.8, 3.5); } // belt, buckle, groin plates, pouches
-      this.headMesh = mesh(this.head, zsph(5, 12, 9), M.flesh, 0, 0, 0, 1, 0.95, 1.08);
-      mesh(this.head, helmetCap(5.9), M.armor, -0.4, 0, 0.4, 1, 1, 0.9); mesh(this.head, helmetSkirt(5.9), M.armor, -0.4, 0, 0.4, 1, 1, 0.9);
-      mesh(this.head, bx(1.6, 7.2, 1.6), M.visor, 4.6, 0, 1.4); mesh(this.head, bx(2, 6, 1.6), M.plate, 4.3, 0, -0.2); mesh(this.head, bx(2.2, 5.6, 2.2), M.plate, 3.6, 0, -3.4); // visor slit, brow, chin guard
-    }
+    this.dressPlain(mesh, M, kneeL, kneeR, elL, elR);
     // paint atlas: every part baked into its bone's space with a `paintUv` set, then merged as before
     const parts = [];
     for (const b of this.bones) for (const m of b.children) if (m.isMesh && m.userData.deco) {
@@ -357,6 +239,29 @@ export class PlayerModel {
     }
     this.paintLayout = layoutPaint(parts);
     for (const b of this.bones) mergeBone(b);
+  }
+  // Plain body: a smooth white mannequin, no gear and no face - rounded joints, a tapered chest and waist, mitten
+  // hands, simple feet. Every surface is paintable (client/skinpaint.js).
+  dressPlain(mesh, M, kneeL, kneeR, elL, elR) {
+    const S = (r, a = 18, b = 12) => zsph(r, a, b), C = (rt, rb, h) => zcyl(rt, rb, h, 18);
+    // turned (lathe) profiles: [radius, height] from bottom to top, z-up, flattened front-to-back by the x scale
+    const lathe = (key, pts) => geo('lathe:' + key, () => new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), 28).rotateX(Math.PI / 2));
+    const pelvis = lathe('pelvis', [[0.01, -3.6], [3.6, -3.4], [5.8, -2], [6.6, 0.5], [6.5, 3], [5.8, 5.5], [5.2, 7.5], [0.01, 7.6]]);
+    const body = lathe('torso', [[0.01, -1], [5.0, -0.6], [5.4, 1.5], [5.0, 4.5], [4.9, 6.5], [5.6, 9.5], [6.8, 13], [7.5, 16], [7.4, 18], [6.4, 19.8], [4.4, 21], [2.7, 21.8], [0.01, 22]]);
+    mesh(this.legs, pelvis, M.suit, 0, 0, 0, 0.82, 1.0, 1.0);                                       // hips
+    for (const [hip, knee] of [[this.hipL, kneeL], [this.hipR, kneeR]]) {
+      mesh(hip, S(3.3), M.suit, 0, 0, -0.5); mesh(hip, C(3.4, 2.8, 11), M.suit, 0, 0, -5.5);     // hip joint, thigh
+      mesh(knee, S(2.8), M.suit, 0, 0, 0); mesh(knee, C(2.7, 2.1, 10), M.suit, 0, 0, -5);        // knee, shin
+      mesh(knee, S(3.0), M.suit, 1.8, 0, -11.3, 1.7, 0.95, 0.55);                                  // foot
+    }
+    for (const [sh, el] of [[this.armR, elR], [this.armL, elL]]) {
+      mesh(sh, S(2.9), M.suit, 0, 0, -0.3); mesh(sh, C(2.4, 2.1, 10), M.suit, 0, 0, -5);         // shoulder, upper arm
+      mesh(el, S(2.1), M.suit, 0, 0, 0); mesh(el, C(2.1, 1.8, 10), M.suit, 0, 0, -5);            // elbow, forearm
+      mesh(el, S(2.3), M.suit, 0.2, 0, -11, 1.0, 0.8, 1.3);                                        // hand
+    }
+    mesh(this.torso, body, M.armor, 0, 0, 0, 0.7, 1.0, 1.0);                                        // chest + waist in one smooth piece
+    mesh(this.torso, C(2.3, 2.7, 5), M.armor, 0, 0, 21.5);                                         // neck
+    mesh(this.head, S(5.1, 22, 16), M.flesh, 0, 0, 0.6, 0.95, 0.88, 1.12); this.headMesh = null;  // head (no face)
   }
   // ---- paint ----
   // The materials for (skin, colour): the shared cached set, or this model's own clones carrying its paint texture

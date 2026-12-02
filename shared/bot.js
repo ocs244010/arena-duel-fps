@@ -3,7 +3,7 @@
 //
 // Skill (0..1) scales reaction time, aim error, turn speed and target leading. Everything the bot does is built from
 // the same commands a human sends (no direct state changes), so it obeys the same physics and weapon rules.
-import { WEAPONS, WEAPON_DEFS, BUTTONS, PM, TICK_MS } from './constants.js';
+import { WEAPONS, WEAPON_DEFS, BUTTONS, PM, TICK_MS, LOADOUTS } from './constants.js';
 import { traceBox } from './trace.js';
 import { angleVectors, vectorToAngles, sub, dot, dist, normalize, length, ma, copy, makeRng, normalizeAngle } from './vec3.js';
 import { BRUSH_FLAGS } from './map.js';
@@ -28,16 +28,17 @@ export class Bot {
     this.rng = makeRng(opts.seed ?? 1);
     this.seq = 0;
     this.yaw = player.ps.viewangles[1]; this.pitch = 0;
-    // skill-derived parameters. The menu tiers are Easy 0.3 / Normal 0.6 / Hard 0.8 / Pro 0.95 (BOT_TIERS):
+    // skill-derived parameters. The menu tiers are Easy 0.12 / Normal 0.4 / Hard 0.62 / Pro 0.82 (BOT_TIERS); the table below
+    // is for the original curve (reaction 540-400s, aim 9-8s, track lag 0.02+0.14(1-s)), since made weaker at every skill:
     //   reaction  420 / 300 / 220 / 160 ms      aim error 6.6 / 4.2 / 2.6 / 1.4 deg      rail tolerance +1.4 / +0.8 / +0.4 / +0.1 deg
     //   dodge     25 / 55 / 75 / 90 %           strafe flips every 1.2-2.4 / 0.75-1.6 / 0.55-1.25 / 0.4-1.0 s, jumps 1 / 2 / 3 / 4 %/tick
-    this.reaction = 540 - 400 * s;        // ms from first sight to first shot
-    this.aimError = 9 - 8 * s;            // deg amplitude of the wandering aim offset (perception + motor error)
+    this.reaction = 700 - 480 * s;        // ms from first sight to first shot
+    this.aimError = 14 - 12 * s;          // deg amplitude of the wandering aim offset (perception + motor error)
     this.dodgeChance = 0.05 + 0.9 * s;    // chance to react to an incoming rocket at all
     this.turnRate = 0.12 + 0.4 * s;       // fraction of the remaining angle closed per tick (tracking lag on a strafing target)
     this.maxTurn = 8 + 28 * s;            // deg per tick cap (mouse speed)
     this.leadQuality = 0.4 + 0.6 * s;     // fraction of ideal projectile lead
-    this.trackLag = 0.02 + 0.14 * (1 - s); // s: the crosshair trails a strafing target (the main human miss source)
+    this.trackLag = 0.03 + 0.24 * (1 - s); // s: the crosshair trails a strafing target (the main human miss source)
     this.railSlack = 2 * (1 - s) * (1 - s); // deg added to the rail trigger tolerance (a Pro waits for a settled crosshair)
     this.strafeBase = 300 + 900 * (1 - s); this.strafeSpread = 600 + 600 * (1 - s); // ms between strafe direction changes
     this.jumpChance = 0.006 + 0.04 * s;   // per-tick chance to hop while strafing (more when hurt)
@@ -236,7 +237,8 @@ export class Bot {
     if (tr.fraction < 1) { this.strafeDir *= -1; this.strafeUntil = now + 400 + this.rng() * 600; }
     // range control by weapon
     let toward = 0;
-    if (p.weapon === W.SHOTGUN || wd.melee) toward = d > 260 ? 1 : (d < 120 ? -0.4 : 0);       // Handgun / Knife: close the gap
+    if (wd.melee) toward = d > 30 ? 1 : 0;                                                         // Knife: get into cutting range
+    else if (p.weapon === W.SHOTGUN) toward = d > 260 ? 1 : (d < 120 ? -0.4 : 0);                // Handgun: close the gap
     else if (p.weapon === W.RAIL) toward = d < 380 ? -1 : (d > 1100 ? 0.6 : 0);                  // SR: keep range, backpedal if rushed
     else toward = d > 600 ? 0.5 : 0;                                                              // AK: comfortable mid-range
     // an urgent item goal (a major about to spawn) keeps the bot moving along its path while fighting
@@ -285,6 +287,7 @@ export class Bot {
       let want = 0;
       if (def.kind === 'health') want = def.max > 100 ? Math.max(0, (200 - p.health) / 100) * 1.3 : Math.max(0, (100 - p.health) / 100) * (def.amount / 40);
       else if (def.kind === 'armor') want = Math.max(0, (200 - p.armor) / 200) * (def.amount / 45);
+      else if (def.kind === 'weapon' && g.rules.loadout !== 'all' && !(LOADOUTS[g.rules.loadout] || []).includes(def.weapon)) want = 0; // the weapon rule forbids it
       else if (def.kind === 'weapon') want = (p.weapons & (1 << def.weapon)) ? ((p.ammo[def.weapon] || 0) < 5 ? 0.6 : 0.08) : (def.major ? 1.6 : 1.1);
       else if (def.kind === 'ammo') want = (p.weapons & (1 << def.weapon)) ? Math.max(0, 1 - (p.ammo[def.weapon] || 0) / 25) * 0.7 : 0;
       if (def.major) want += 0.45;

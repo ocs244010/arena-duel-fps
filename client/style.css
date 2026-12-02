@@ -158,7 +158,7 @@ button:hover { background: #26304a; } button.primary { background: var(--accent)
 #btn-quit { display: none; width: 100%; margin: 0 0 12px; padding: 8px; font-size: 13px; }
 #menu.running #btn-quit { display: block; }
 #btn-quit.confirm { border-color: #e0524a; color: #ff8a80; }
-#menu.in-match .panel > label, #menu.in-match .panel > .row, #menu.in-match #p2p-panel, #menu.in-match #full-panel { display: none; }
+#menu.in-match .panel > label, #menu.in-match .panel > .row, #menu.in-match .menu-sec.pre, #menu.in-match #full-panel { display: none; }
 button:disabled, button:disabled:hover { opacity: 0.35; cursor: not-allowed; background: #1b2233; color: #fff; border-color: #3a4560; }
 details { margin: 8px 0; font-size: 13px; } summary { cursor: pointer; opacity: 0.8; letter-spacing: 1px; }
 .help { font-size: 11px; opacity: 0.55; margin: 14px 0 0; letter-spacing: 0.5px; }
@@ -227,3 +227,14 @@ body.touch #weapons { bottom: 260px; }
 .pe-help { font-size: 11px; line-height: 1.6; opacity: 0.6; margin: 0; }
 #pe-status { font-size: 12px; color: var(--accent); min-height: 16px; }
 .pe-end { margin-top: auto; }
+
+/* menu sections: 友達と対戦 / ひとりで練習 / 試合のルール / 設定 */
+#menu .panel { max-height: calc(100vh - 32px); overflow-y: auto; width: 500px; }
+.gone { display: none !important; }
+.menu-sec { border-top: 1px solid #222b3c; padding: 10px 0 4px; margin: 6px 0 0; }
+.sec-h { font-size: 13px; font-weight: 700; letter-spacing: 2px; color: #fff; margin: 2px 0 6px; opacity: 1; }
+summary.sec-h { display: list-item; }
+.sec-note { font-size: 11px; font-weight: 400; opacity: 0.5; letter-spacing: 0.5px; margin-left: 6px; }
+.sec-help { font-size: 11px; line-height: 1.6; opacity: 0.6; margin: 0 0 8px; }
+.menu-sec .row select { flex: 0 0 140px; }
+.set-help { display: block; margin: -4px 0 8px; }

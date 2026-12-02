@@ -130,6 +130,17 @@ const DEFS = {
   trim_cool: { base: [0.36, 0.42, 0.50], kind: 'trim', rough: 0.35, metal: 0.35, scale: 64, emissive: [0.22, 0.55, 1.0], emissiveIntensity: 1.1 },
   trim_red: { base: [0.45, 0.32, 0.30], kind: 'trim', rough: 0.35, metal: 0.35, scale: 64, emissive: [1.0, 0.18, 0.1], emissiveIntensity: 1.2 },
   trim_green: { base: [0.32, 0.45, 0.34], kind: 'trim', rough: 0.35, metal: 0.35, scale: 64, emissive: [0.3, 1.0, 0.38], emissiveIntensity: 1.2 },
+  // ---- grid duel maps (maps/gridmap.js): Container Yard, Office, Ruins ----
+  container_red: { base: [0.52, 0.15, 0.11], kind: 'panels', rough: 0.6, metal: 0.25, scale: 224 },
+  container_blue: { base: [0.13, 0.25, 0.48], kind: 'panels', rough: 0.6, metal: 0.25, scale: 224 },
+  container_green: { base: [0.17, 0.38, 0.22], kind: 'panels', rough: 0.6, metal: 0.25, scale: 224 },
+  container_yellow: { base: [0.66, 0.48, 0.12], kind: 'panels', rough: 0.6, metal: 0.25, scale: 224 },
+  crate_wood: { base: [0.48, 0.34, 0.20], kind: 'wood', rough: 0.85, metal: 0, scale: 64 },
+  office_wall: { base: [0.70, 0.68, 0.64], kind: 'concrete', rough: 0.85, metal: 0, scale: 128 },
+  office_floor: { base: [0.34, 0.37, 0.42], kind: 'concrete', rough: 0.9, metal: 0, scale: 96 },
+  desk: { base: [0.42, 0.30, 0.19], kind: 'wood', rough: 0.7, metal: 0, scale: 64 },
+  sandstone: { base: [0.68, 0.57, 0.40], kind: 'blocks', rough: 0.9, metal: 0, scale: 128, blocks: 'ashlar' },
+  sand_floor: { base: [0.62, 0.54, 0.41], kind: 'concrete', rough: 0.95, metal: 0, scale: 128 },
   // special surfaces
   jumppad: { base: [0.25, 0.45, 0.75], kind: 'pad', rough: 0.3, metal: 0.35, scale: 64, size: 512, uvFit: 'both', anim: 'pad', emissive: [0.18, 0.5, 1.0], emissiveIntensity: 1.3 },
   teleporter: { base: [0.55, 0.25, 0.85], kind: 'pad', rough: 0.3, metal: 0.35, scale: 64, size: 512, uvFit: 'both', anim: 'pad', emissive: [0.6, 0.22, 1.0], emissiveIntensity: 1.2 },

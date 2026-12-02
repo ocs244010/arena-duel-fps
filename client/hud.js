@@ -9,7 +9,7 @@ const MODE_TITLE = { duel: 'デュエル', arena: 'アリーナ', royale: 'バ�
 // display-only translations (the simulation keeps its own English ids / texts)
 const WARN_JA = { 'OVERTIME: sudden death': '延長戦：サドンデス', 'THE ZONE IS SHRINKING': '安全地帯が縮み始めました' };
 const ITEM_JA = { mega: 'メガヘルス', health25: '体力 +25', health50: '体力 +50', health5: '体力 +5', armorRed: 'レッドアーマー', armorYellow: 'イエローアーマー', armorShard: 'アーマー片', weaponRocket: 'ロケットランチャー', weaponRail: 'レールガン', weaponLightning: 'ライトニングガン', weaponShotgun: 'ショットガン', weaponPlasma: 'プラズマガン', ammoRockets: 'ロケット弾', ammoSlugs: 'スラッグ弾' };
-const SKIN_JA = { sarge: 'サージ', visor: 'バイザー', anarki: 'アナーキー' };
+const SKIN_JA = { plain: 'まっしろ' };
 const MEDAL_JA = { excellent: 'エクセレント', impressive: 'インプレッシブ', humiliation: 'ヒューミリエーション', perfect: 'パーフェクト' };
 const WNAME_JA = { [WEAPONS.GAUNTLET]: 'ナイフ', [WEAPONS.MACHINEGUN]: 'AK', [WEAPONS.SHOTGUN]: 'ハンドガン', [WEAPONS.ROCKET]: 'ロケットランチャー', [WEAPONS.LIGHTNING]: 'ライトニングガン', [WEAPONS.RAIL]: 'SR', [WEAPONS.PLASMA]: 'プラズマガン' };
 const mapTitle = (id) => (MAPS.find((m) => m.id === id) || {}).title || id;

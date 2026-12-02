@@ -59,10 +59,23 @@ on the same server; the bot leaves automatically when a second human joins.
   in the air with the view 60 degrees off the velocity turns the heading to 60.0 degrees in 40 ticks under CPM
   (19.1 under vq3); a perpendicular side strafe reaches 395.5 ups after 60 ticks (322.7 under vq3). Bots run the same
   pmove, so they adapt by themselves. A dedicated server keeps its own rules (`createServer({ rules: { physics } })`).
-- **Bot**: practice difficulty. Easy / Normal / Hard / Pro map to bot skill 0.3 / 0.6 / 0.8 / 0.95 (reaction 420 to
-  160 ms, aim noise 6.6 to 1.4 degrees, dodge chance 25 to 90 %, more frequent strafe changes and hops, a stricter
-  rail trigger at the top). In 180 s headless duels a Pro bot beats a Normal one about 3:1 and an Easy one loses to
-  Normal about 1:2 (`node tools/scratch/bot_tiers.mjs --a 0.95 --b 0.6`).
+- **Weapons** (武器): the weapon rule for the match, picked by whoever sets it up (the room's host, or you when
+  practising) and sent to everyone in `rules.loadout`: *all* (Handgun / AK / SR / Knife, the default), *AK*, *SR* or
+  *Handgun* (that gun plus the knife), or *Knife* only (`LOADOUTS` in `shared/constants.js`). Weapon pickups outside
+  the rule are ignored, and bots fight with what they are given (a knife-only bot closes in to cutting range).
+- **Bot**: practice difficulty. Easy / Normal / Hard / Pro map to bot skill 0.12 / 0.4 / 0.62 / 0.82, on a curve made
+  weaker than the original one (reaction 700 - 480 x skill ms, aim noise 14 - 12 x skill degrees, a longer tracking
+  lag). Against a target strafing left and right, the damage per second dealt by Easy / Normal / Hard / Pro went from
+  6.0 / 10.0 / 14.4 / 18.7 to 3.1 / 4.6 / 6.1 / 13.0. After a respawn, the countdown or a new round a bot needs its
+  full reaction time again before it shoots.
+- **Maps**: Crossfire (`arena_duel`), and three grid-drawn 1v1 maps with cover everywhere (`maps/gridmap.js`: the left
+  half is drawn as text, the right half is its 180-degree rotation, so both spawns see the same map): Container Yard
+  (`yard`, open air, container stacks splitting three lanes, crates), Office (`corridor`, rooms, doors, desks) and
+  Ruins (`prism`, sandstone pillars, low walls, two terraces with stairs). From ground level, the share of node pairs
+  more than 300 units apart that can see each other dropped from 80 % / 26 % / 70 % (the old open boxes) to 18 % /
+  15 % / 30 %, and no spawn sees the other side's spawns.
+- **Skin**: one plain white body (まっしろ: a smooth mannequin, no gear, no face) - a blank canvas for 「キャラに絵を描く」. The
+  earlier armoured skins (sarge / visor / anarki) were removed.
 
 ### End of a match
 

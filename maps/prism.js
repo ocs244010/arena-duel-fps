@@ -1,75 +1,47 @@
-// Prism: a clean, mirror-symmetric duel arena (reflected left/right about x=0, not the 180-degree point symmetry the
-// other maps use). Raised terraces run the full depth on both sides; a lone centre pillar splits the low floor
-// between them. Stairs and a jump pad reach each terrace, mirrored pair for pair. Built from the 'clean_*' materials
-// (client/render/materials.js) - the 'tech' pattern carries the least baked grime/rust of any kind in this engine,
-// recoloured bright and cool instead of battle-worn, so walls and floor read as new rather than weathered.
-// No items - pure movement + aim, like Corridor and The Yard.
-import { pointContents } from '../shared/trace.js';
-import { PM } from '../shared/constants.js';
-export const meta = { title: 'Prism', author: 'builder-map' };
+// Ruins: a sunlit sandstone courtyard for 1v1 duels. Broken pillars and low walls scatter cover across the yard, and
+// two raised terraces (reached by stairs) give a height advantage that can be contested from below. The spawns sit
+// behind low walls with a pillar between them. Point-symmetric (maps/gridmap.js).
+import { gridMap, CELL } from './gridmap.js';
+export const meta = { title: 'ルインズ', author: 'grid-map' };
+
+//   .  sand     S  spawn     C  pillar (160 high)     b  low wall (40 high)     p  terrace (64 high, walkable)
+const ROWS = [
+  '.......C.......',
+  '..b.....C......',
+  '..b...........b',
+  '......pppp.....',
+  '......pppp..b..',
+  '..C...pppp.....',
+  '..........bbb..',
+  '.....C.........',
+  'bbb.....C......',
+  '.S............C',
+  '.S............C',
+  'bbb............',
+  '........b...C..',
+  '..C............',
+  '.......bb..C...',
+  '.b.............',
+  '.....C.....pppp',
+  '...........pppp',
+  '..bC.......pppp',
+  '.....b.........',
+];
 
 export function build(m) {
   m.title = meta.title; m.author = meta.author;
-  m.ambient = { sky: '#081018', fog: ['#081018', 1500, 5800], hemi: ['#bfe8ff', '#161a1f', 0.42], sun: null, music: 'arena' };
-
-  const T = 32;                 // wall/shell thickness
-  const X = 704, Y = 384, Z = 304;    // outer half-extents and height
-  const TX = 528;               // terraces start at |x| = TX (so each terrace is X - TX = 176 deep)
-  const TZ = 80;                 // terrace walkable height (5 stairs x 16 rise)
-
-  // ---------------- shell (outer box) ----------------
-  m.box([-X, -Y, -T], [X, Y, 0], 'clean_floor');                       // floor slab under the whole footprint
-  m.box([-X, -Y, Z], [X, Y, Z + T], 'clean_ceiling');                  // ceiling
-  m.box([-X - T, -Y - T, 0], [-X, Y + T, Z], 'clean_wall');            // west wall
-  m.box([X, -Y - T, 0], [X + T, Y + T, Z], 'clean_wall');              // east wall
-  m.box([-X, -Y - T, 0], [X, -Y, Z], 'clean_wall');                    // south wall
-  m.box([-X, Y, 0], [X, Y + T, Z], 'clean_wall');                      // north wall
-
-  // ---------------- terraces (mirror pair about x=0) ----------------
-  m.box([-X, -Y, 0], [-TX, Y, TZ], 'clean_wall');                      // west terrace body
-  m.box([-X, -Y, TZ], [-TX, Y, TZ + 4], 'trim_cool');                  // west terrace edge glow cap
-  m.box([TX, -Y, 0], [X, Y, TZ], 'clean_wall');                        // east terrace body (mirror)
-  m.box([TX, -Y, TZ], [X, Y, TZ + 4], 'trim_cool');                    // east terrace edge glow cap
-
-  // ---------------- centre pillar (already symmetric: centred on x=0) ----------------
-  m.box([-80, -80, 0], [80, 80, 96], 'clean_wall');
-  m.box([-80, -80, 96], [80, 80, 104], 'trim_cool');
-
-  // ---------------- stairs up to each terrace (mirror pair) ----------------
-  m.stairs(-TX, -64, 0, 'x-', 5, 16, 32, 128, 'clean_floor');          // west: TX -> TX+160, z 0 -> 80
-  m.stairs(TX, -64, 0, 'x+', 5, 16, 32, 128, 'clean_floor');           // east (mirror)
-
-  // ---------------- jump pads (mirror pair): floor -> the far end of the terrace ----------------
-  // pads stand 88+ units off the terrace face so the arc clears the terrace lip instead of hitting it, and 100 units
-  // short of the floor spawns so walking out of a spawn does not launch you
-  m.jumppad([-440, 100, 4], [-376, 164, 40], [-620, 232, 176]);
-  m.jumppad([376, 100, 4], [440, 164, 40], [620, 232, 176]);
-
-  // ---------------- spawns (4, mirror symmetric: yaw' = 180 - yaw) ----------------
-  m.spawn([-640, -280, 104], 0);
-  m.spawn([640, -280, 104], 180);
-  m.spawn([-460, 280, 24], -30);
-  m.spawn([460, 280, 24], 210);
-
-  // ---------------- lights (identical both sides: no lighting advantage to either spawn) ----------------
-  m.light([-420, 0, 260], '#eaf6ff', 1.15, 900);
-  m.light([420, 0, 260], '#eaf6ff', 1.15, 900);
-  m.light([0, 0, 220], '#ffffff', 0.9, 700);
-  m.light([-600, 0, 160], '#9fd8ff', 0.75, 620);
-  m.light([600, 0, 160], '#9fd8ff', 0.75, 620);
-
-  // ---------------- nav ----------------
-  const world = { brushes: m.brushes };
-  // low floor grid
-  for (let x = -480; x <= 480; x += 128) for (let y = -352; y <= 352; y += 128) {
-    if (Math.hypot(x, y) < 110) continue; // skip the pillar footprint
-    if (pointContents(world, [x, y, 26], PM.mins, PM.maxs)) continue;
-    m.nav([x, y, 24]);
-  }
-  // terrace grids (mirror pair)
-  for (let y = -352; y <= 352; y += 128) { m.nav([-620, y, TZ + 24]); m.nav([620, y, TZ + 24]); }
-  // stairs, jump pad landings, spawns
-  m.nav([-TX - 20, 0, TZ / 2 + 24]); m.nav([TX + 20, 0, TZ / 2 + 24]);
-  m.nav([-620, 232, 176]); m.nav([620, 232, 176]);
-  m.nav([-640, -280, 104]); m.nav([640, -280, 104]); m.nav([-460, 280, 24]); m.nav([460, 280, 24]);
+  m.ambient = { sky: '#6f8fb8', fog: ['#8aa0bc', 2000, 7000], hemi: ['#ffe9c8', '#5a4630', 0.6], sun: { dir: [0.3, -0.2, 1], color: '#fff0d0', intensity: 1.5 }, music: 'arena' };
+  const g = gridMap(m, {
+    rows: ROWS, floor: 'sand_floor', wall: 'sandstone', ceil: 'sky', height: 400,
+    legend: { '.': {}, S: { spawn: true }, C: { h: 160, mat: 'sandstone' }, b: { h: 40, mat: 'sandstone' }, p: { h: 64, mat: 'sandstone', walk: true, cap: [4, 'trim'] } },
+  });
+  // stairs: 4 steps x 16 = 64, each 32 deep, onto the side of each terrace
+  const tx = g.x0(10), ty = g.y1(5);                       // west terrace (cols 6-9, rows 3-5): stairs on its east side
+  g.mirrorStairs(tx + 4 * 32, ty, 0, 'x-', 4, 16, 32, CELL * 2, 'sandstone');
+  // south terrace (cols 11-14, rows 16-18): stairs on its west side, over rows 17-18
+  g.mirrorStairs(g.x0(11) - 4 * 32, g.y1(19), 0, 'x+', 4, 16, 32, CELL * 2, 'sandstone');
+  g.mirrorLight([-600, 300, 320], '#fff0d8', 1.0, 900);
+  g.mirrorLight([-600, -300, 320], '#fff0d8', 1.0, 900);
+  g.mirrorLight([-150, 0, 320], '#ffe9c8', 0.9, 800);
+  g.finishNav();
 }

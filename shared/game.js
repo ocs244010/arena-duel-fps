@@ -1,6 +1,6 @@
 // Authoritative match simulation (shared by server, client prediction and bots).
 import {
-  PM, WEAPONS, WEAPON_DEFS, WEAPON_ORDER, WEAPON_DROP_TIME, WEAPON_RAISE_TIME, SELF_DAMAGE_SCALE, ARMOR_PROTECTION,
+  PM, WEAPONS, WEAPON_DEFS, WEAPON_ORDER, LOADOUTS, WEAPON_DROP_TIME, WEAPON_RAISE_TIME, SELF_DAMAGE_SCALE, ARMOR_PROTECTION,
   HEALTH, ARMOR, ITEMS, ITEM_HALF, MATCH, BUTTONS, TICK_MS, FRAMETIME, EV, LAG_COMP_MAX_MS, HISTORY_TICKS, PHYSICS, PLAYER_SKINS, PLAYER_COLORS,
   AWARDS, CARNAGE_REWARD_TIME, TIME_WARNINGS, ROYALE,
 } from './constants.js';
@@ -23,6 +23,7 @@ export class Game {
     this.mode = opts.mode || 'duel';
     this.rules = { ...MATCH[this.mode], ...(opts.rules || {}) };
     if (!PHYSICS.includes(this.rules.physics)) this.rules.physics = 'vq3'; // movement rule set, read by pmove through the ctx
+    if (!LOADOUTS[this.rules.loadout]) this.rules.loadout = 'all'; // weapon rule: which weapons everyone spawns with
     this.seed = opts.seed ?? 1337;
     this.rng = makeRng(this.seed);
     this.isServer = opts.isServer !== false;
@@ -86,8 +87,9 @@ export class Game {
     // with armor; that no longer applies - both modes now share the same fixed loadout.
     p.health = HEALTH.spawn; p.armor = 0;
     p.weapons = 0; p.ammo = {};
-    for (const w of WEAPON_ORDER) { p.weapons |= (1 << w); p.ammo[w] = -1; }
-    p.weapon = WEAPONS.MACHINEGUN; // spawn with the AK equipped
+    const loadout = LOADOUTS[this.rules.loadout] || LOADOUTS.all; // the match's weapon rule (rules.loadout)
+    for (const w of loadout) { p.weapons |= (1 << w); p.ammo[w] = -1; }
+    p.weapon = loadout.includes(WEAPONS.MACHINEGUN) ? WEAPONS.MACHINEGUN : loadout[0]; // spawn with the AK equipped when it is allowed
     p.pendingWeapon = 0; p.weaponState = 'ready'; p.weaponTime = 0; p.fireLatch = true; // require release before firing
     p.healthDecayAt = this.time + HEALTH.decayInterval;
     p.history = [];
@@ -257,6 +259,7 @@ export class Game {
       case 'armor': if (p.armor >= d.max) return false; p.armor = Math.min(d.max, p.armor + d.amount); return true;
       case 'weapon': {
         const w = d.weapon, wd = WEAPON_DEFS[w];
+        if (this.rules.loadout !== 'all' && !LOADOUTS[this.rules.loadout].includes(w)) return false; // outside the weapon rule
         const had = (p.weapons & (1 << w)) !== 0;
         if (had && (p.ammo[w] || 0) >= wd.ammoMax) return false;
         p.weapons |= (1 << w);
@@ -267,6 +270,7 @@ export class Game {
       }
       case 'ammo': {
         const w = d.weapon, wd = WEAPON_DEFS[w];
+        if (!(p.weapons & (1 << w)) && this.rules.loadout !== 'all') return false;
         if ((p.ammo[w] || 0) >= wd.ammoMax) return false;
         p.ammo[w] = Math.min(wd.ammoMax, (p.ammo[w] || 0) + d.amount);
         return true;

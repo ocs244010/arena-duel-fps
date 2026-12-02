@@ -60,7 +60,7 @@ export class ViewModel {
     this.firingUntil = 0; this.lastFireAt = -1e9; this.lastFireWeapon = 0; this.railCharge = 0; this.bladeSpin = 0; this.bladeAngle = 0; this.pumpAt = -1e9; this.arcPhase = 0;
     this.muzzle = new THREE.Object3D(); this.rig.add(this.muzzle);
     this.ads = 0; // 0 (hip) -> 1 (aiming): set by the renderer from BUTTONS.ZOOM each frame
-    this.armMats = skinMaterials('sarge', 0x4ab3ff); this.armSkin = 'sarge'; this.armColor = 0x4ab3ff;
+    this.armMats = skinMaterials('plain', 0x4ab3ff); this.armSkin = 'plain'; this.armColor = 0x4ab3ff;
   }
   // The arms wear the local player's skin and colour (the chosen ones from the snapshot, else the name-derived skin
   // and the default blue), the same materials as the third-person model.

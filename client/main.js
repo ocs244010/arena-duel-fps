@@ -48,18 +48,25 @@ $('mode').value = settings.mode; $('mode-blurb').textContent = MODE_BLURB[settin
 $('mode').onchange = (e) => { settings.mode = e.target.value; $('mode-blurb').textContent = MODE_BLURB[settings.mode]; save(); };
 $('bot-skill').value = settings.botSkill;
 $('bot-skill').onchange = (e) => { settings.botSkill = e.target.value; save(); };
-$('opt-interp').onchange = (e) => { settings.interp = +e.target.value; if (cg) cg.interpSnaps = settings.interp; save(); };
+const interpLabel = () => { $('opt-interp-v').textContent = settings.interp + 'コマ'; };
+interpLabel();
+$('opt-interp').oninput = (e) => { settings.interp = +e.target.value; interpLabel(); if (cg) cg.interpSnaps = settings.interp; save(); };
 // physics rule (host side, like map / mode): vq3 or CPM air control; a dedicated server keeps its own rules
-const PHYSICS_BLURB = { vq3: '標準のQuake 3の動き', cpm: 'ProModeの空中制御：空中で前キーを押すと曲がれる、A/Dの空中ストレイフが鋭い' };
+const PHYSICS_BLURB = { vq3: 'ふつうの動き（迷ったらこちら）', cpm: '上級者向け：ジャンプ中に前キーを押すと空中で曲がれる、A/Dの空中移動が鋭い' };
+// weapon rule (rules.loadout): decided by whoever sets up the match - the room's host, or you when practising
+const LOADOUT_BLURB = { all: 'ハンドガン・AK・SR・ナイフを全部持ち、自由に持ち替えられる', ak: '全員AKとナイフだけ。中距離の撃ち合い', sr: '全員SRとナイフだけ。一発勝負の狙撃戦', handgun: '全員ハンドガンとナイフだけ。近〜中距離の撃ち合い', knife: '全員ナイフだけ。近づいて切る' };
+if (!LOADOUT_BLURB[settings.loadout]) settings.loadout = 'all';
+$('loadout').value = settings.loadout; $('loadout-blurb').textContent = LOADOUT_BLURB[settings.loadout];
+$('loadout').onchange = (e) => { settings.loadout = e.target.value; $('loadout-blurb').textContent = LOADOUT_BLURB[settings.loadout]; save(); };
 if (!PHYSICS.includes(settings.physics)) settings.physics = 'vq3';
 $('physics').value = settings.physics; $('physics-blurb').textContent = PHYSICS_BLURB[settings.physics];
 $('physics').onchange = (e) => { settings.physics = e.target.value; $('physics-blurb').textContent = PHYSICS_BLURB[settings.physics]; save(); };
 // ---- identity: skin + colour (sent in JOIN, echoed in snapshots so the opponent sees them) ----
-const SKIN_BLURB = { sarge: 'オリーブ色の鎧、定番の兵士', visor: '青白い鎧、ミラーバイザー', anarki: 'マゼンタのパンク、素顔' };
-const SKIN_JA = { sarge: 'サージ', visor: 'バイザー', anarki: 'アナーキー' };
+const SKIN_BLURB = { plain: '装備なしの真っ白な体。「キャラに絵を描く」で好きな模様にできる' };
+const SKIN_JA = { plain: 'まっしろ' };
 const COLOR_JA = { red: '赤', orange: 'オレンジ', yellow: '黄', green: '緑', cyan: '水色', blue: '青', purple: '紫', magenta: 'マゼンタ', white: '白' };
-const KICK_JA = { 'server full': 'サーバーが満員です', 'spectators full': '観戦の枠も満員です（2人まで）' };
-if (!PLAYER_SKINS.includes(settings.skin)) settings.skin = 'sarge';
+const KICK_JA = { 'server full': '部屋が満員です', 'spectators full': '観戦の枠も満員です（2人まで）' };
+settings.skin = 'plain'; // the only skin
 if (!Number.isInteger(settings.color) || !PLAYER_COLORS[settings.color]) settings.color = 5;
 for (const s of PLAYER_SKINS) { const o = document.createElement('option'); o.value = s; o.textContent = SKIN_JA[s] || (s[0].toUpperCase() + s.slice(1)); $('skin').appendChild(o); }
 PLAYER_COLORS.forEach((c, i) => { const d = document.createElement('span'); d.className = 'sw'; d.title = COLOR_JA[c.name] || c.name; d.style.setProperty('--c', hexCss(c.hex)); d.onclick = () => { settings.color = i; save(); refreshIdentity(); }; $('colors').appendChild(d); });
@@ -69,21 +76,29 @@ function refreshIdentity() {
   [...$('colors').children].forEach((d, i) => d.classList.toggle('on', i === settings.color));
   $('color-name').textContent = COLOR_JA[PLAYER_COLORS[settings.color].name] || PLAYER_COLORS[settings.color].name;
   drawSkinPreview($('skin-preview'), settings.skin, PLAYER_COLORS[settings.color].hex);
-  $('paint-note').textContent = loadPaint(settings.skin) ? `「${SKIN_JA[settings.skin]}」に描いた絵があります` : '';
+  $('paint-note').textContent = loadPaint(settings.skin) ? '描いた絵があります' : '';
 }
 // paint editor: draw on the chosen skin; a save during a match is sent to the others right away
-$('btn-paint').onclick = () => openPaintEditor({ skin: settings.skin, skinName: SKIN_JA[settings.skin], color: PLAYER_COLORS[settings.color].hex, onClose: (saved) => {
+$('btn-paint').onclick = () => openPaintEditor({ skin: settings.skin, skinName: 'キャラ', color: PLAYER_COLORS[settings.color].hex, onClose: (saved) => {
   refreshIdentity();
   if (saved && cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
 } });
 // Menu preview: a small 2D figure in the skin's palette (armour / plate / undersuit / flesh) with the chosen colour
 // on the visor and the chest stripe, the same parts the third-person model lights up.
 function drawSkinPreview(canvas, skin, colorHex) {
-  const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, pal = SKIN_PALETTE[skin] || SKIN_PALETTE.sarge;
+  const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, pal = SKIN_PALETTE[skin] || SKIN_PALETTE.plain;
   const rgb = (c, k = 1) => `rgb(${c.map((v) => Math.round(Math.min(1, v * k) * 255)).join(',')})`;
   const col = hexCss(colorHex);
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(W / 2, H - 8, 26, 6, 0, 0, Math.PI * 2); ctx.fill(); // blob shadow
+  if (pal.plain) { // plain white mannequin
+    const w = '#ececea', e = (x, y, rx, ry) => { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); };
+    ctx.fillStyle = w;
+    e(40, 98, 6, 18); e(56, 98, 6, 18); e(38, 116, 8, 4); e(58, 116, 8, 4);                          // legs, feet
+    e(48, 74, 13, 9); e(48, 58, 16, 17); e(26, 62, 4.5, 17); e(70, 62, 4.5, 17); e(26, 80, 4, 4); e(70, 80, 4, 4); // waist, chest, arms, hands
+    e(48, 39, 3.5, 4); e(48, 27, 10, 12);                                                              // neck, head
+    return;
+  }
   const rect = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
   rect(34, 84, 11, 30, rgb(pal.suit)); rect(51, 84, 11, 30, rgb(pal.suit));                       // legs
   rect(31, 110, 15, 8, rgb(pal.plate, 0.9)); rect(50, 110, 15, 8, rgb(pal.plate, 0.9));           // boots
@@ -145,7 +160,7 @@ let staticPage = false; // true when the page is not served by a game server (Gi
 const NO_SERVER_MSG = 'このページにはゲームサーバーがありません。対戦するには「部屋を作る」でルームコードを送るか、相手のコードで「参加」してください。専用サーバーに入るときは、上の欄にアドレス（ws://ホスト:27960）を入力してください。';
 $('btn-connect').onclick = () => { const url = $('server').value.trim(); if (staticPage && !url) { status(NO_SERVER_MSG); $('p2p-panel').open = true; return; } start({ kind: 'ws', url }); };
 // practice: server bot when a game server serves the page, otherwise an in-browser session with a bot (no network at all)
-$('btn-practice').onclick = () => { const url = $('server').value.trim(); if (staticPage && !url) start({ kind: 'local' }); else start({ kind: 'ws', url, bot: true }); };
+$('btn-practice').onclick = () => { if (staticPage) start({ kind: 'local' }); else start({ kind: 'ws', url: $('server').value.trim() || defaultServer(), bot: true }); };
 $('btn-host').onclick = () => start({ kind: 'host-room' });
 $('btn-join').onclick = () => start({ kind: 'join-room', room: $('room').value });
 $('room').addEventListener('keydown', (e) => { if (e.key === 'Enter') start({ kind: 'join-room', room: $('room').value }); });
@@ -169,6 +184,7 @@ if (params.get('skill') && BOT_TIERS[params.get('skill')]) { settings.botSkill =
 if (params.get('name')) $('name').value = params.get('name').slice(0, 24);
 if (params.get('physics') && PHYSICS.includes(params.get('physics'))) { settings.physics = params.get('physics'); $('physics').value = settings.physics; $('physics-blurb').textContent = PHYSICS_BLURB[settings.physics]; }
 if (params.get('skin') && PLAYER_SKINS.includes(params.get('skin'))) settings.skin = params.get('skin');
+if (params.get('loadout') && LOADOUT_BLURB[params.get('loadout')]) { settings.loadout = params.get('loadout'); $('loadout').value = settings.loadout; $('loadout-blurb').textContent = LOADOUT_BLURB[settings.loadout]; }
 if (params.get('color') && PLAYER_COLORS[+params.get('color')]) settings.color = +params.get('color');
 if (params.get('skin') || params.get('color')) refreshIdentity();
 let rulesOverride = null;
@@ -178,19 +194,14 @@ const servedByGameServer = fetch('info', { cache: 'no-store' }).then((r) => (r.o
 servedByGameServer.then((info) => {
   if (info) return;
   staticPage = true;
-  $('btn-connect').title = NO_SERVER_MSG; $('btn-practice').textContent = 'ボットと練習（オフライン）';
-  $('p2p-panel').open = true;
-  $('server').placeholder = 'ws://ホスト:27960（起動中のサーバーが必要）';
-  if (!settings.server) $('server').value = '';
-  status('このページにはゲームサーバーがありません。ルームコード（部屋を作る / 参加）で対戦するか、ボットと練習してください。');
+  $('server').value = '';
   // shown inside another page's frame (e.g. a Claude artifact): that sandbox blocks game-server and peer-to-peer
   // connections, so say so and grey those buttons out instead of letting them fail silently
   let embedded = true; try { embedded = window.self !== window.top; } catch { embedded = true; }
   if (embedded) {
-    const why = 'このページでは使えません（サーバー接続とルームコード対戦は、GitHub Pagesなどで公開したページで使えます）';
+    const why = 'このページでは使えません（友達との対戦は、GitHub Pagesで公開したページで遊べます）';
     for (const id of ['btn-connect', 'btn-host', 'btn-join', 'btn-host-manual', 'btn-join-manual']) { $(id).disabled = true; $(id).title = why; }
-    $('p2p-panel').open = false;
-    status('このページではボットとの練習だけ遊べます。サーバー接続とルームコード対戦は、GitHub Pagesなどで公開したページで使えます。');
+    status('このページではボットとの練習だけ遊べます。友達との対戦は、GitHub Pagesで公開したページで遊べます。');
   }
 });
 // Invite links: ?join=<invite code> pre-fills the code and starts the guest flow automatically.
@@ -234,7 +245,7 @@ async function start(mode) {
     audio.init(); audio.resume(); audio.setVolume(settings.vol); audio.announcerEnabled = false; audio.loadSamples().catch((err) => console.warn('[audio] sample pack', err));
     let transport, mapName = settings.map || DEFAULT_MAP, gameMode = settings.mode || 'duel';
     const ident = { skin: settings.skin, color: settings.color };
-    const hostOpts = () => ({ mode: gameMode, rules: { physics: settings.physics, ...(rulesOverride || {}) }, log: (...m) => console.log('[host]', ...m) });
+    const hostOpts = () => ({ mode: gameMode, rules: { physics: settings.physics, loadout: settings.loadout, ...(rulesOverride || {}) }, log: (...m) => console.log('[host]', ...m) });
     if (mode.kind === 'ws') {
       if (!mode.url) throw new Error('サーバーのアドレスがありません。ws://ホスト:27960 を入力するか、ルームコード（部屋を作る / 参加）を使ってください');
       transport = new WsTransport(normalizeWs(mode.url));
@@ -273,7 +284,7 @@ async function start(mode) {
       const pt = new PeerTransport();
       $('p2p-status').textContent = '部屋 ' + code + ' に参加中...';
       try { await pt.join(code, (msg) => { $('p2p-status').textContent = msg; }); $('p2p-status').textContent = 'ホストに接続しました。ステージを読み込み中...'; }
-      catch (e) { const t = e && e.type; throw new Error(t === 'peer-unavailable' ? '部屋 ' + code + ' のホストが見つかりません（コードが正しいか、ホストが「部屋を作る」を押してページを開いたままか確認してください）' : t === 'timeout' ? 'ホストは見つかりましたが、30秒以内に通信経路が開きませんでした（ICE ' + e.iceState + '）。もう一度試して、続くようならどちらかのネットワークが直接通信を遮断しています。専用サーバーを使ってください（README参照）' : t === 'network' || t === 'server-error' || t === 'socket-error' ? '接続仲介サーバーにつながりません（' + t + '）。ファイアウォールかプロキシが wss://0.peerjs.com を遮断しています。下の「手動で接続」かサーバーを使ってください' : '接続できませんでした（' + (t || e.message) + '、ICE ' + (e.iceState || '?') + '）。もう一度試すか、サーバーを使ってください'); }
+      catch (e) { const t = e && e.type; throw new Error(t === 'peer-unavailable' ? '部屋 ' + code + ' のホストが見つかりません（コードが正しいか、ホストが「部屋を作る」を押してページを開いたままか確認してください）' : t === 'timeout' ? 'ホストは見つかりましたが、30秒以内に通信経路が開きませんでした（ICE ' + e.iceState + '）。もう一度試して、続くようならどちらかのネットワークが直接通信を遮断しています' : t === 'network' || t === 'server-error' || t === 'socket-error' ? '接続仲介サーバーにつながりません（' + t + '）。ファイアウォールかプロキシが wss://0.peerjs.com を遮断しています。「ルームコードでつながらないとき」の手動接続を使ってください' : '接続できませんでした（' + (t || e.message) + '、ICE ' + (e.iceState || '?') + '）。もう一度試すか、「ルームコードでつながらないとき」の手動接続を使ってください'); }
       transport = pt;
       const hs = await handshake(transport, settings.name, ident, mode.spectate ? { spectate: true } : {});
       if (hs.kick) { transport.close(); roomFull(mode, hs.kick); return; }
@@ -489,6 +500,6 @@ function spectatorView() {
   return { origin: [...r.origin], viewHeight: r.snap.vh || 26, angles: [r.angles[0], r.angles[1], 0], velocity: r.snap.v || [0, 0, 0], ducked: false, ground: !!r.snap.g, dead: false, player: cg.game.players.get(r.id) };
 }
 
-function DEFAULT_SETTINGS() { return { name: 'プレイヤー', server: '', sens: 5, fov: 100, vol: 0.8, interp: 2, bigCrosshair: false, lite: true, renderScale: 100, map: 'arena_duel', mode: 'duel', botSkill: 'normal', physics: 'vq3', skin: 'sarge', color: 5, keys: {} }; }
+function DEFAULT_SETTINGS() { return { name: 'プレイヤー', server: '', sens: 5, fov: 100, vol: 0.8, interp: 2, bigCrosshair: false, lite: true, renderScale: 100, map: 'arena_duel', mode: 'duel', loadout: 'all', botSkill: 'normal', physics: 'vq3', skin: 'plain', color: 5, keys: {} }; }
 function load() { try { return { ...DEFAULT_SETTINGS(), ...JSON.parse(localStorage.getItem('arena-settings') || '{}') }; } catch { return DEFAULT_SETTINGS(); } }
 function save() { try { localStorage.setItem('arena-settings', JSON.stringify(settings)); } catch {} }
