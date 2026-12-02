@@ -48,6 +48,30 @@ fs.mkdirSync(path.join(OUT, 'vendor/peerjs'), { recursive: true });
 fs.copyFileSync(path.join(ROOT, 'node_modules/peerjs/dist/peerjs.min.js'), path.join(OUT, 'vendor/peerjs/peerjs.min.js'));
 fs.copyFileSync(path.join(ROOT, 'client/index.html'), path.join(OUT, 'index.html'));
 fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
+// Cache busting: browsers (and GitHub Pages' 10-minute cache) keep serving old copies of ES modules after an update, and
+// a module imported by another module never sees a query on the page. So every relative .js import in the game's own
+// code gets ?v=<build id> (a hash of all the sources), and the page loads main.js / style.css with it too: each new
+// build is a new set of URLs, old builds stay cached harmlessly. Covers static imports, dynamic import() of maps and
+// the host worker URL (new URL('./hostworker.js', ...)).
+{
+  const crypto = await import('node:crypto');
+  const jsFiles = [];
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (f.endsWith('.js')) jsFiles.push(f); } };
+  for (const d of ['client', 'shared', 'maps']) walk(path.join(OUT, d));
+  const h = crypto.createHash('sha1');
+  for (const f of jsFiles.sort()) h.update(fs.readFileSync(f));
+  h.update(fs.readFileSync(path.join(OUT, 'client/style.css'))); h.update(fs.readFileSync(path.join(OUT, 'index.html')));
+  const V = h.digest('hex').slice(0, 10);
+  const spec = /(['"`])(\.{1,2}\/[^'"`\s]*?\.js)\1/g; // './x.js', "../y.js", `../maps/${name}.js`
+  for (const f of jsFiles) {
+    const src = fs.readFileSync(f, 'utf8');
+    const out = src.replace(spec, (m, q, u) => `${q}${u}?v=${V}${q}`);
+    if (out !== src) fs.writeFileSync(f, out);
+  }
+  const ip = path.join(OUT, 'index.html');
+  fs.writeFileSync(ip, fs.readFileSync(ip, 'utf8').replace('src="client/main.js"', `src="client/main.js?v=${V}"`).replace('href="client/style.css"', `href="client/style.css?v=${V}"`));
+  console.log('cache-busting build id', V);
+}
 const size = (dir) => fs.readdirSync(dir, { withFileTypes: true }).reduce((a, e) => a + (e.isDirectory() ? size(path.join(dir, e.name)) : fs.statSync(path.join(dir, e.name)).size), 0);
 console.log(`static build written to ${OUT} (${(size(OUT) / 1024 / 1024).toFixed(1)} MB, ${needed.size} three addon files)`);
 
