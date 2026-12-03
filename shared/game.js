@@ -89,6 +89,7 @@ export class Game {
     p.weapons = 0; p.ammo = {};
     const loadout = LOADOUTS[this.rules.loadout] || LOADOUTS.all; // the match's weapon rule (rules.loadout)
     for (const w of loadout) { p.weapons |= (1 << w); p.ammo[w] = -1; }
+    p.clip = {}; for (const w of loadout) if (WEAPON_DEFS[w].mag) p.clip[w] = WEAPON_DEFS[w].mag;
     p.weapon = loadout.includes(WEAPONS.MACHINEGUN) ? WEAPONS.MACHINEGUN : loadout[0]; // spawn with the AK equipped when it is allowed
     p.pendingWeapon = 0; p.weaponState = 'ready'; p.weaponTime = 0; p.fireLatch = true; // require release before firing
     p.healthDecayAt = this.time + HEALTH.decayInterval;
@@ -288,7 +289,10 @@ export class Game {
     if (cmd.weapon && cmd.weapon !== p.weapon && cmd.weapon !== p.pendingWeapon && (p.weapons & (1 << cmd.weapon))) {
       p.pendingWeapon = cmd.weapon;
     }
+    // a weapon switch cancels a reload in progress (the magazine stays as it was)
+    if (p.weaponState === 'reloading' && p.pendingWeapon) { p.weaponState = 'dropping'; p.weaponTime = WEAPON_DROP_TIME; return; }
     if (p.weaponTime <= 0) {
+      if (p.weaponState === 'reloading') { p.weaponState = 'ready'; const m = WEAPON_DEFS[p.weapon].mag; if (m) { if (!p.clip) p.clip = {}; p.clip[p.weapon] = m; } }
       if (p.weaponState === 'dropping') {
         p.weaponState = 'raising'; p.weapon = p.pendingWeapon; p.pendingWeapon = 0; p.weaponTime = WEAPON_RAISE_TIME;
         events.push({ type: EV.WEAPON_CHANGE, weapon: p.weapon });
@@ -298,7 +302,17 @@ export class Game {
       if (p.pendingWeapon && p.weaponState === 'ready') { p.weaponState = 'dropping'; p.weaponTime = WEAPON_DROP_TIME; return; }
     }
     if (p.weaponTime > 0) return;
-    const attack = (cmd.buttons & BUTTONS.ATTACK) !== 0;
+    const melee = !!WEAPON_DEFS[p.weapon].melee;
+    // knife: right click (ZOOM) is the heavy stab
+    const heavy = melee && (cmd.buttons & BUTTONS.ZOOM) !== 0 && (cmd.buttons & BUTTONS.ATTACK) === 0;
+    const attack = (cmd.buttons & BUTTONS.ATTACK) !== 0 || heavy;
+    // magazine: R reloads a part-empty one; pulling the trigger on an empty one reloads it
+    const mag = WEAPON_DEFS[p.weapon].mag, clip = mag ? (p.clip && p.clip[p.weapon] != null ? p.clip[p.weapon] : mag) : 0;
+    if (mag && p.weaponState === 'ready' && ((cmd.buttons & BUTTONS.RELOAD) && clip < mag || attack && clip <= 0)) {
+      p.weaponState = 'reloading'; p.weaponTime = WEAPON_DEFS[p.weapon].reload;
+      events.push({ type: EV.RELOAD, weapon: p.weapon, time: WEAPON_DEFS[p.weapon].reload });
+      return;
+    }
     if (!attack) { p.fireLatch = false; return; }
     if (p.fireLatch && WEAPON_DEFS[p.weapon].melee) return; // gauntlet: fire held through a respawn must be released first
     if (this.match.state === 'countdown' || this.match.state === 'ended') return;
@@ -313,13 +327,14 @@ export class Game {
       return;
     }
     if (ammo > 0) p.ammo[p.weapon] = ammo - 1;
-    p.weaponTime = wd.refire;
+    if (mag) { if (!p.clip) p.clip = {}; p.clip[p.weapon] = clip - 1; }
+    p.weaponTime = heavy ? (wd.heavyRefire || wd.refire) : wd.refire;
     p.shots++;
     if (!predict) p.shotsBy[p.weapon] = (p.shotsBy[p.weapon] || 0) + 1;
     const eye = EYE(p);
     const av = angleVectors(p.ps.viewangles);
     const seed = (p.lastCmdSeq * 7919 + p.id * 104729) >>> 0;
-    events.push({ type: EV.FIRE, weapon: p.weapon, origin: copy(eye), dir: copy(av.forward), seq: p.lastCmdSeq, seed });
+    events.push({ type: EV.FIRE, weapon: p.weapon, origin: copy(eye), dir: copy(av.forward), seq: p.lastCmdSeq, seed, heavy: heavy ? 1 : 0 });
     if (predict) {
       // client: rail/LG/MG feedback only; hits come from the server
       return;
@@ -349,7 +364,16 @@ export class Game {
     if (wd.melee) {
       const end = ma(eye, wd.range, av.forward);
       const tr = this.traceLagComp(p, eye, end);
-      if (tr.entity) { this.damage(this.players.get(tr.entity.id), p, wd.damage, av.forward, tr.endpos, w, 0); }
+      if (tr.entity) {
+        const q = this.players.get(tr.entity.id);
+        let dmg = wd.damage;
+        // heavy stab (right click) from behind: the victim faces away from the attacker -> a kill
+        if (zoomed && q) {
+          const fy = q.ps.viewangles[1] * Math.PI / 180, d = normalize([q.ps.origin[0] - p.ps.origin[0], q.ps.origin[1] - p.ps.origin[1], 0]);
+          if (Math.cos(fy) * d[0] + Math.sin(fy) * d[1] > 0.3) dmg = q.health + q.armor;
+        }
+        this.damage(q, p, dmg, av.forward, tr.endpos, w, 0);
+      }
       return;
     }
     const pellets = wd.pellets || 1;
@@ -366,7 +390,8 @@ export class Game {
       const tr = this.traceLagComp(p, eye, end);
       if (w === WEAPONS.RAIL) { this.railAccuracy(p, !!tr.entity); this.events.push({ type: EV.RAIL_TRAIL, id: p.id, start: copy(eye), end: copy(tr.endpos) }); }
       if (tr.entity) {
-        this.damage(this.players.get(tr.entity.id), p, wd.damage, dir, tr.endpos, w, 0);
+        const q = this.players.get(tr.entity.id);
+        this.damage(q, p, wd.oneShot && q ? Math.max(wd.damage, q.health + q.armor) : wd.damage, dir, tr.endpos, w, 0);
         if (w === WEAPONS.LIGHTNING) this.events.push({ type: EV.LG_HIT, id: p.id, origin: copy(tr.endpos) });
       } else if (tr.fraction < 1) {
         if (w === WEAPONS.LIGHTNING) this.events.push({ type: EV.LG_HIT, id: p.id, origin: copy(tr.endpos), world: true, normal: tr.plane ? copy(tr.plane.n) : [0, 0, 1] });
@@ -771,7 +796,7 @@ export class Game {
       const sp = {
         id: p.id, n: p.name, o: p.ps.origin, v: p.ps.velocity, a: [p.ps.viewangles[0], p.ps.viewangles[1]], h: p.health, ar: p.armor, w: p.weapon, pw: p.pendingWeapon,
         ws: p.weaponState, wt: p.weaponTime, d: p.dead ? 1 : 0, f: p.frags, dt: p.deaths, pf: p.ps.pmFlags, pt: p.ps.pmTime, jb: p.ps.jumpBuf || 0, g: p.ps.groundEntity ? 1 : 0,
-        vh: p.ps.viewHeight, wp: p.weapons, am: p.ammo, ack: p.lastCmdSeq, ah: p.attackHeld ? 1 : 0, bot: p.isBot ? 1 : 0, ping: p.ping, ts: p.teleportSeq || 0,
+        vh: p.ps.viewHeight, wp: p.weapons, am: p.ammo, cl: p.clip || {}, ack: p.lastCmdSeq, ah: p.attackHeld ? 1 : 0, bot: p.isBot ? 1 : 0, ping: p.ping, ts: p.teleportSeq || 0,
         dd: p.damageDealt, hits: p.hits, shots: p.shots, jt: p.ps.jumpPadTime, jp: p.ps.padIndex ?? -1, hd: p.healthDecayAt, dth: p.deathTime, st: p.spawnTime, sy: p.spawnAngles[1],
       };
       if (p.skin) sp.sk = p.skin; if (p.color != null) sp.col = p.color; // chosen skin / colour (absent = defaults)
@@ -795,7 +820,7 @@ export class Game {
       p.ps.origin = copy(sp.o); p.ps.velocity = copy(sp.v); p.ps.viewangles = [sp.a[0], sp.a[1], 0];
       p.health = sp.h; p.armor = sp.ar; p.weapon = sp.w; p.pendingWeapon = sp.pw; p.weaponState = sp.ws; p.weaponTime = sp.wt;
       p.dead = !!sp.d; p.frags = sp.f; p.deaths = sp.dt; p.ps.pmFlags = sp.pf; p.ps.pmTime = sp.pt; p.ps.jumpBuf = sp.jb || 0; p.ps.groundEntity = !!sp.g; p.ps.viewHeight = sp.vh;
-      p.weapons = sp.wp; p.ammo = { ...sp.am }; p.lastCmdSeq = sp.ack; p.attackHeld = !!sp.ah; p.isBot = !!sp.bot; p.ping = sp.ping; p.teleportSeq = sp.ts;
+      p.weapons = sp.wp; p.ammo = { ...sp.am }; p.clip = { ...(sp.cl || {}) }; p.lastCmdSeq = sp.ack; p.attackHeld = !!sp.ah; p.isBot = !!sp.bot; p.ping = sp.ping; p.teleportSeq = sp.ts;
       p.damageDealt = sp.dd; p.hits = sp.hits; p.shots = sp.shots; p.ps.jumpPadTime = sp.jt; p.healthDecayAt = sp.hd; p.deathTime = sp.dth;
       p.spawnTime = sp.st; p.spawnAngles = [0, sp.sy, 0]; p.ps.padIndex = sp.jp ?? -1;
       p.origin = p.ps.origin; p.mins = PM.mins; p.maxs = p.dead ? [15, 15, 8] : ((p.ps.pmFlags & PMF.DUCKED) ? PM.duckMaxs : PM.maxs);

@@ -186,7 +186,7 @@ export class ClientGame {
       const i = this.pendingLocalEvents.findIndex((x) => x.seq === e.seq);
       if (i >= 0) { this.pendingLocalEvents.splice(i, 1); return; }
     }
-    if ((e.type === EV.JUMP || e.type === EV.LAND || e.type === EV.FOOTSTEP || e.type === EV.JUMPPAD || e.type === EV.WEAPON_CHANGE || e.type === EV.NOAMMO || e.type === EV.TELEPORT) && e.id === this.localId) return; // predicted locally
+    if ((e.type === EV.JUMP || e.type === EV.LAND || e.type === EV.FOOTSTEP || e.type === EV.JUMPPAD || e.type === EV.WEAPON_CHANGE || e.type === EV.NOAMMO || e.type === EV.RELOAD || e.type === EV.TELEPORT) && e.id === this.localId) return; // predicted locally
     this.onEvent(e, false);
   }
 

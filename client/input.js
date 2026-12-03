@@ -7,19 +7,19 @@ import { BUTTONS, WEAPONS } from '../shared/constants.js';
 
 export const ACTIONS = [
   ['forward', '前進'], ['back', '後退'], ['left', '左へ移動'], ['right', '右へ移動'],
-  ['jump', 'ジャンプ'], ['sprint', 'ダッシュ（押している間）'], ['crouch', 'しゃがむ'], ['attack', '撃つ'], ['zoom', '構える'],
+  ['jump', 'ジャンプ'], ['sprint', 'ダッシュ（押している間）'], ['crouch', 'しゃがむ'], ['attack', '撃つ'], ['zoom', '構える'], ['reload', 'リロード'],
   ['weapon1', 'ハンドガン'], ['weapon2', 'AK'], ['weapon3', 'SR'], ['weapon4', 'ナイフ'],
   ['nextweapon', '次の武器'], ['prevweapon', '前の武器'], ['scoreboard', 'スコア表示（押している間）'],
 ];
 export const DEFAULT_BINDINGS = {
   forward: ['KeyW', 'ArrowUp'], back: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
-  jump: ['Space'], sprint: ['ShiftLeft'], crouch: ['ControlLeft', 'KeyC'], attack: ['Mouse0'], zoom: ['Mouse2'],
+  jump: ['Space'], sprint: ['ShiftLeft'], crouch: ['ControlLeft', 'KeyC'], attack: ['Mouse0'], zoom: ['Mouse2'], reload: ['KeyR'],
   weapon1: ['Digit1'], weapon2: ['Digit2'], weapon3: ['Digit3'], weapon4: ['Digit4'],
   nextweapon: ['WheelDown', 'KeyE'], prevweapon: ['WheelUp', 'KeyQ'], scoreboard: ['Tab'],
 };
 // slot order: 1 Handgun, 2 AK, 3 SR, 4 Knife (ids kept from the old Q3 enum - see constants.js ACTIVE_WEAPONS)
 const WEAPON_ACTION = { weapon1: WEAPONS.SHOTGUN, weapon2: WEAPONS.MACHINEGUN, weapon3: WEAPONS.RAIL, weapon4: WEAPONS.GAUNTLET };
-const HELD = new Set(['forward', 'back', 'left', 'right', 'jump', 'sprint', 'crouch', 'attack', 'zoom']);
+const HELD = new Set(['forward', 'back', 'left', 'right', 'jump', 'sprint', 'crouch', 'attack', 'zoom', 'reload']);
 const WHEEL_ORDER = [WEAPONS.GAUNTLET, WEAPONS.SHOTGUN, WEAPONS.MACHINEGUN, WEAPONS.RAIL];
 
 // Merge a stored bindings object with the defaults; anything malformed falls back to the default for that action.
@@ -135,7 +135,7 @@ export class Input {
     // than sluggish or twitchy relative to what's on screen. The SR's scope zooms much further in than the other
     // weapons' light ADS, so it needs a matching much lower ratio or the reticle would swing wildly for a small
     // mouse move.
-    const zoomRatio = this.currentWeaponGetter() === WEAPONS.RAIL ? 0.16 : 0.68;
+    const cw = this.currentWeaponGetter(), zoomRatio = cw === WEAPONS.RAIL ? 0.16 : cw === WEAPONS.GAUNTLET ? 1 : 0.68;
     const k = 0.022 * this.sensitivity * (this.active('zoom') ? zoomRatio : 1);
     this.yaw -= this.dx * k; this.pitch += this.dy * k;
     this.dx = 0; this.dy = 0;
@@ -156,6 +156,7 @@ export class Input {
     if (this.active('crouch')) { up = -127; buttons |= BUTTONS.CROUCH; }
     if (this.active('attack')) buttons |= BUTTONS.ATTACK;
     if (this.active('zoom')) buttons |= BUTTONS.ZOOM;
+    if (this.active('reload')) buttons |= BUTTONS.RELOAD;
     if (this.active('sprint') || this.touchVec.forward || this.touchVec.right) buttons |= BUTTONS.SPRINT; // touch: always runs
     this.pulse.clear();
     const weapon = this.weapon; this.weapon = 0;

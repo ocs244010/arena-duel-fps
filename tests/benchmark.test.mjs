@@ -133,7 +133,7 @@ test('weapon table matches the AK/Handgun/SR/Knife loadout', () => {
   assert.equal(W[WEAPONS.MACHINEGUN].damage, 14); assert.equal(W[WEAPONS.MACHINEGUN].refire, 95); assert.equal(W[WEAPONS.MACHINEGUN].spread, 160);
   assert.equal(W[WEAPONS.SHOTGUN].damage, 20); assert.equal(W[WEAPONS.SHOTGUN].refire, 190); assert.equal(W[WEAPONS.SHOTGUN].spread, 90);
   assert.equal(W[WEAPONS.RAIL].damage, 100); assert.equal(W[WEAPONS.RAIL].refire, 1350); assert.ok(W[WEAPONS.RAIL].hitscan);
-  assert.equal(W[WEAPONS.GAUNTLET].damage, 45); assert.equal(W[WEAPONS.GAUNTLET].refire, 400); assert.ok(W[WEAPONS.GAUNTLET].melee);
+  assert.equal(W[WEAPONS.GAUNTLET].damage, 50); assert.equal(W[WEAPONS.GAUNTLET].refire, 400); assert.ok(W[WEAPONS.GAUNTLET].melee);
   assert.equal(SELF_DAMAGE_SCALE, 0.5); assert.equal(ARMOR_PROTECTION, 0.66); assert.equal(ARMOR.max, 200);
   assert.equal(WEAPON_DROP_TIME, 200); assert.equal(WEAPON_RAISE_TIME, 250);
 });
@@ -150,7 +150,7 @@ function giveAll(p) { for (const w of [2, 3, 5, 6, 7, 8]) { p.weapons |= 1 << w;
 test('refire rates measured live: AK ~10.5/s, handgun ~5.3/s, rail 1/1.35s', () => {
   for (const [w, perSec, tol] of [[WEAPONS.MACHINEGUN, 1000 / 95, 1], [WEAPONS.SHOTGUN, 1000 / 190, 0.6], [WEAPONS.RAIL, 1000 / 1350, 0.3]]) {
     const { g, a } = playingGame();
-    giveAll(a); a.weapon = w; a.ps.viewangles = [0, 90, 0];
+    giveAll(a); a.weapon = w; a.ps.viewangles = [0, 90, 0]; a.clip = { [w]: 1000 }; // a bottomless magazine: refire only
     // aim at the wall, fire held for 3 s
     const ev = stepGame(g, ticks(3000), { 1: cmd({ buttons: BUTTONS.ATTACK, angles: [0, 90, 0] }) });
     const fires = ev.filter((e) => e.type === EV.FIRE && e.id === 1).length;
@@ -236,4 +236,53 @@ test('item respawn times measured live: mega 35 s, red armor 25 s, rocket launch
     for (let k = 0; k < ticks(expectMs) + 5 && back < 0; k++) { const e = stepGame(g, 1, { 1: cmd() }); if (e.some((x) => x.type === EV.ITEM_RESPAWN && x.item === i)) back = g.time - t0; }
     near(back, expectMs, 1000 / TICK_RATE + 0.01, `${it.type} respawned after`);
   }
+});
+
+test('magazines: AK 30 rounds then an automatic 2.2 s reload; R tops up; a weapon switch cancels the reload', () => {
+  const { g, a } = playingGame();
+  a.weapon = WEAPONS.MACHINEGUN; a.ps.viewangles = [0, 90, 0];
+  assert.equal(a.clip[WEAPONS.MACHINEGUN], 30);
+  // hold fire for 5 s: 30 shots, a reload, then firing again
+  const ev = stepGame(g, ticks(5000), { 1: cmd({ buttons: BUTTONS.ATTACK, angles: [0, 90, 0] }) });
+  const fires = ev.filter((e) => e.type === EV.FIRE && e.id === 1).map((e) => e.t ?? 0);
+  const reloads = ev.filter((e) => e.type === EV.RELOAD && e.id === 1);
+  assert.equal(reloads.length, 1, 'one reload');
+  const n = ev.filter((e) => e.type === EV.FIRE && e.id === 1).length;
+  // 30 shots (2.85 s), 2.2 s reload, leaving ~0 s: 30..32 shots in 5 s instead of ~52 without a magazine
+  assert.ok(n >= 30 && n <= 33, `shots in 5 s with a 30-round magazine: ${n}`);
+  // R with a part-empty magazine reloads; with a full one it does nothing
+  const { g: g2, a: b } = playingGame(); b.weapon = WEAPONS.MACHINEGUN;
+  stepGame(g2, ticks(500), { 1: cmd({ buttons: BUTTONS.ATTACK }) });
+  const left = b.clip[WEAPONS.MACHINEGUN]; assert.ok(left < 30);
+  let e2 = stepGame(g2, 1, { 1: cmd({ buttons: BUTTONS.RELOAD }) });
+  assert.equal(b.weaponState, 'reloading');
+  stepGame(g2, ticks(2300), { 1: cmd({}) });
+  assert.equal(b.weaponState, 'ready'); assert.equal(b.clip[WEAPONS.MACHINEGUN], 30);
+  e2 = stepGame(g2, 1, { 1: cmd({ buttons: BUTTONS.RELOAD }) });
+  assert.equal(b.weaponState, 'ready', 'a full magazine is not reloaded');
+  // switching during a reload cancels it (the magazine stays part-empty)
+  stepGame(g2, ticks(300), { 1: cmd({ buttons: BUTTONS.ATTACK }) });
+  const part = b.clip[WEAPONS.MACHINEGUN];
+  stepGame(g2, 1, { 1: cmd({ buttons: BUTTONS.RELOAD }) });
+  stepGame(g2, ticks(500), { 1: cmd({ weapon: WEAPONS.SHOTGUN }) });
+  assert.equal(b.weapon, WEAPONS.SHOTGUN); assert.equal(b.clip[WEAPONS.MACHINEGUN], part);
+});
+
+test('SR kills with any hit; knife: left 50, right-click heavy stab kills from behind and does 50 from the front', () => {
+  // SR one shot, even through extra health
+  { const { g, a, b } = playingGame(); a.weapon = WEAPONS.RAIL; b.health = 150;
+    a.ps.origin = [-200, 0, 24]; b.ps.origin = [0, 0, 24];
+    stepGame(g, 1, { 1: cmd({ buttons: BUTTONS.ATTACK, angles: [0, 0, 0] }), 2: cmd({ angles: [0, 0, 0] }) });
+    assert.ok(b.dead, 'SR one-shot'); }
+  const stab = (buttons, victimYaw) => {
+    const { g, a, b } = playingGame(); a.weapon = WEAPONS.GAUNTLET; a.fireLatch = false;
+    stepGame(g, 1, { 1: cmd({ angles: [0, 0, 0] }), 2: cmd({ angles: [0, victimYaw, 0] }) }); // the victim turns first
+    a.ps.origin = [-30, 0, 24]; b.ps.origin = [0, 0, 24];
+    stepGame(g, 1, { 1: cmd({ buttons, angles: [0, 0, 0] }), 2: cmd({ angles: [0, victimYaw, 0] }) });
+    return b;
+  };
+  assert.equal(stab(BUTTONS.ATTACK, 0).health, 50, 'left click from behind: 50');
+  assert.equal(stab(BUTTONS.ATTACK, 180).health, 50, 'left click from the front: 50');
+  assert.ok(stab(BUTTONS.ZOOM, 0).dead, 'heavy stab in the back kills');
+  assert.equal(stab(BUTTONS.ZOOM, 180).health, 50, 'heavy stab from the front: 50');
 });

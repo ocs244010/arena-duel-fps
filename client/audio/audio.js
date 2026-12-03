@@ -698,6 +698,14 @@ export class AudioEngine {
     this.noise(v, t, t + 0.015, { type: 'bandpass', freq: 2500, q: 2, peak: 0.8, attack: 0.001 }); this.osc(v, 'sine', 160, t + 0.03, t + 0.07, { peak: 0.5, attack: 0.002 });
     return v;
   }
+  // reload: magazine out (click), magazine in (clack) about 60 % through, then the bolt/slide near the end
+  reload(ms) {
+    const v = this.voice('ui', null, { gain: T.weaponChange }); const t = this.now(), d = ms / 1000;
+    this.noise(v, t + 0.05, t + 0.08, { type: 'bandpass', freq: 1800, q: 3, peak: 0.7, attack: 0.001 });
+    this.noise(v, t + d * 0.6, t + d * 0.6 + 0.04, { type: 'bandpass', freq: 1200, q: 2, peak: 0.9, attack: 0.001 }); this.osc(v, 'sine', 140, t + d * 0.6, t + d * 0.6 + 0.05, { peak: 0.4, attack: 0.002 });
+    this.noise(v, t + d * 0.88, t + d * 0.88 + 0.03, { type: 'bandpass', freq: 2600, q: 3, peak: 0.8, attack: 0.001 }); this.noise(v, t + d * 0.93, t + d * 0.93 + 0.03, { type: 'bandpass', freq: 2200, q: 3, peak: 0.7, attack: 0.001 });
+    return v;
+  }
   noAmmo() {
     { const v = this.sfx('noAmmo', 'ui', null, true); if (v) return v; }
     const v = this.voice('ui', null, { gain: T.noAmmo }); const t = this.now();
@@ -888,6 +896,7 @@ export class AudioEngine {
       case EV.TELEPORT: this.teleport(origin, local); break;
       case EV.RESPAWN: this.painDebounce.delete(e.id); this.teleport(origin, local); break;
       case EV.WEAPON_CHANGE: if (local) this.weaponChange(); break;
+      case EV.RELOAD: if (local) this.reload(e.time || 2000); break;
       case EV.NOAMMO: if (local) this.noAmmo(); break;
       case EV.COUNTDOWN: { const n = ['', 'one', 'two', 'three'][e.seconds]; if (!(n && this.announce(n))) this.countdown(e.seconds); break; }
       case EV.MATCH_START: case EV.ROUND_START: if (!this.announce('fight')) this.fight(); break;

@@ -84,14 +84,17 @@ export class Hud {
     as.classList.toggle('red', ar > 100);
     const wd = WEAPON_DEFS[p.weapon];
     this.set('wname', wd ? SHORT[p.weapon] : '');
-    const ammo = p.ammo[p.weapon];
-    this.set('ammo', ammo === -1 ? '∞' : (ammo ?? 0));
+    const ammo = p.ammo[p.weapon], mag = wd && wd.mag, clip = mag ? (p.clip && p.clip[p.weapon] != null ? p.clip[p.weapon] : mag) : null;
+    // guns: rounds left in the magazine (the reserve is infinite); while reloading the count reads "リロード"
+    const reloading = p.weaponState === 'reloading';
+    this.set('ammo', mag ? (reloading ? '…' : clip) : (ammo === -1 ? '∞' : (ammo ?? 0)));
+    if (mag && reloading) this.set('wname', 'リロード中');
     const ammoStat = $('ammo').parentElement.parentElement;
-    ammoStat.classList.toggle('low', ammo !== -1 && (ammo ?? 0) <= 5);
+    ammoStat.classList.toggle('low', mag ? (!reloading && clip <= Math.ceil(mag * 0.25)) : (ammo !== -1 && (ammo ?? 0) <= 5));
     if (this.cache.wcol !== p.weapon) { this.cache.wcol = p.weapon; ammoStat.style.color = WCOL[p.weapon] || '#cfe4ff'; $('ammo-icon').setAttribute('d', AMMO_ICON[p.weapon] || AMMO_ICON[WEAPONS.MACHINEGUN]); }
     for (const w of WEAPON_ORDER) {
       const row = this.weaponRows[w];
-      const have = (p.weapons & (1 << w)) !== 0, active = p.weapon === w, a = have ? (p.ammo[w] === -1 ? '' : (p.ammo[w] ?? 0)) : '';
+      const have = (p.weapons & (1 << w)) !== 0, active = p.weapon === w, a = have ? (WEAPON_DEFS[w].mag ? (p.clip && p.clip[w] != null ? p.clip[w] : WEAPON_DEFS[w].mag) : (p.ammo[w] === -1 ? '' : (p.ammo[w] ?? 0))) : '';
       if (row.have !== have) { row.have = have; row.el.classList.toggle('have', have); row.el.style.display = have ? '' : 'none'; }
       if (row.active !== active) { row.active = active; row.el.classList.toggle('active', active); }
       if (row.ammo !== a) { row.ammo = a; row.a.textContent = a; row.el.classList.toggle('empty', a === 0); }

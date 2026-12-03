@@ -54,7 +54,9 @@ on the same server; the bot leaves automatically when a second human joins.
   Shift / SPRINT is held; a jump tapped up to 150 ms before landing fires on touchdown; Source air
   strafing with the air wish speed capped at 30 and airaccelerate 12, so with D held and the view turned 90 degrees
   in half a second the flight turns 95 degrees instead of vq3's 25), *VQ3* (vanilla Quake 3 movement) or *CPM*
-  (Challenge ProMode air control). Bullets and the knife cause no knockback (only rocket blasts push), and the
+  (Challenge ProMode air control). Guns have magazines (AK 30 / 2.2 s reload, Handgun 12 / 1.5 s, SR 5 / 3 s; R reloads, an empty magazine reloads on the
+  trigger, a weapon switch cancels it) with an infinite reserve. The SR kills with any hit; the knife slashes for 50 on left click, and a right-click heavy stab kills
+  from behind (50 from the front). Bullets and the knife cause no knockback (only rocket blasts push), and the
   character voices (jump / pain / death grunts) are off. The local view is blended between simulation ticks (`ClientGame.localView`), so
   movement looks smooth on 120 / 144 Hz displays instead of stepping at 60 Hz. A match
   rule like the mode: the host picks it, the guest receives it in the WELCOME / MAPCHANGE `rules.physics` and both

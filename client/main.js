@@ -4,7 +4,7 @@ import { angleVectors } from '../shared/vec3.js';
 import { traceBox } from '../shared/trace.js';
 import { MAPS, DEFAULT_MAP } from '../maps/index.js';
 import { MSG, PROTOCOL_VERSION } from '../shared/protocol.js';
-import { TICK_MS, EV, BOT_TIERS, PLAYER_SKINS, PLAYER_COLORS, PHYSICS, ROYALE, playerColorHex } from '../shared/constants.js';
+import { TICK_MS, EV, WEAPONS, BOT_TIERS, PLAYER_SKINS, PLAYER_COLORS, PHYSICS, ROYALE, playerColorHex } from '../shared/constants.js';
 import { WsTransport, RtcTransport, PeerTransport, makeRoomCode, normalizeRoomCode } from './net/transport.js';
 import { ClientGame } from './net/clientgame.js';
 import { BrowserHost } from './net/host.js';
@@ -157,7 +157,7 @@ function updateHelp() {
   const k = settings.keys, one = (a) => (k[a].length ? keyLabel(k[a][0]) : '-');
   const move = ['forward', 'left', 'back', 'right'].map(one); const moveTxt = move.every((m) => m.length === 1) ? move.join('') : move.join('/');
   const w1 = one('weapon1'), w4 = one('weapon4'), wheel = k.nextweapon.some((c) => c.startsWith('Wheel')) ? ' / ホイール' : '';
-  $('help').textContent = `${moveTxt} 移動 · ${one('jump')} ジャンプ · ${one('sprint')} ダッシュ · ${one('crouch')} しゃがむ · ${one('attack')} 撃つ · ${w1}-${w4}${wheel} 武器 · ${one('scoreboard')} スコア · Esc メニュー`;
+  $('help').textContent = `${moveTxt} 移動 · ${one('jump')} ジャンプ · ${one('sprint')} ダッシュ · ${one('crouch')} しゃがむ · ${one('attack')} 撃つ · ${one('reload')} リロード · ${w1}-${w4}${wheel} 武器 · ${one('scoreboard')} スコア · Esc メニュー`;
 }
 // capture-phase listeners so a rebind press never reaches the game (and Esc in the middle of one only cancels it)
 document.addEventListener('keydown', (e) => { if (!listening) return; e.preventDefault(); e.stopImmediatePropagation(); if (e.code === 'Escape') cancelRebind(); else if (e.code) finishRebind(e.code); }, true);
@@ -470,7 +470,7 @@ function loop() {
       view.angles = [input.pitch, input.yaw, 0];
       spectate(view);
     }
-    renderer.setZoom(!cg.spectator && input.active('zoom') && !view.dead);
+    renderer.setZoom(!cg.spectator && input.active('zoom') && !view.dead && !(cg.predicted && cg.predicted.weapon === WEAPONS.GAUNTLET)); // knife: right click stabs, no aim-in
     renderer.update(cg, view, now, dt);
     $('hud').classList.toggle('scoped', (renderer.scopeT || 0) > 0.5); // SR scope mask has its own reticle, hide the normal crosshair
     audio.updateListener([view.origin[0], view.origin[1], view.origin[2] + view.viewHeight], view.angles);

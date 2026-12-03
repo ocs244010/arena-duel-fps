@@ -4,7 +4,8 @@
 // How painting works: the model is posed once (arms slightly out) and every atlas texel is given the 3D point and normal
 // of the surface it covers (the triangles rasterised in atlas space). A brush dab at a point on the model then colours
 // every texel within the brush radius whose surface faces the same way - so strokes run across part seams and texel
-// borders as if painted on the surface itself. Left drag paints, right drag turns the model, the wheel zooms.
+// borders as if painted on the surface itself. Left drag paints, right drag turns the model, the wheel zooms toward
+// the cursor, middle drag (or Shift + right drag) slides the view; the front/back/left/right buttons reset it.
 import * as THREE from 'three';
 import { PlayerModel, PAINT_SIZE, paintTexture } from './render/playermodel.js';
 import { PAINT_MAX_CHARS } from '../shared/protocol.js';
@@ -107,7 +108,7 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
   $('pe-undo').onclick = () => { const u = undo.pop(); if (!u) return; img.data.set(u); commit(); };
   $('pe-clear').onclick = () => { pushUndo(); img.data.fill(0); commit(); };
   const status = (t) => { $('pe-status').textContent = t || ''; };
-  status('左ドラッグで描く・右ドラッグで回転・ホイールで拡大');
+  status('左ドラッグで描く・右ドラッグで回転・ホイールでマウスの位置に拡大・中ボタン（またはShift+右）ドラッグで移動');
 
   // ---- painting ----
   const dab = (p, n) => {
@@ -147,13 +148,16 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
   };
   // camera orbit
   let yaw = 0.35, pitch = 0.12, dist = 150;
-  const target = new THREE.Vector3(0, 0, 3);
+  const HOME = new THREE.Vector3(0, 0, 3), target = HOME.clone();
+  const clampTarget = () => { target.x = Math.max(-30, Math.min(30, target.x)); target.y = Math.max(-30, Math.min(30, target.y)); target.z = Math.max(-28, Math.min(40, target.z)); };
   const placeCam = () => { camera.position.set(target.x + Math.cos(yaw) * Math.cos(pitch) * dist, target.y + Math.sin(yaw) * Math.cos(pitch) * dist, target.z + Math.sin(pitch) * dist); camera.lookAt(target); };
   let drag = null, last = null;
   canvas.oncontextmenu = (e) => e.preventDefault();
   canvas.onpointerdown = (e) => {
     canvas.setPointerCapture(e.pointerId);
-    if (e.button === 2 || e.button === 1) { drag = { kind: 'orbit', x: e.clientX, y: e.clientY }; return; }
+    // right drag turns the model; middle drag (or Shift + right drag) slides the view, so any spot can be brought to the middle
+    if (e.button === 1 || (e.button === 2 && e.shiftKey)) { drag = { kind: 'pan', x: e.clientX, y: e.clientY }; return; }
+    if (e.button === 2) { drag = { kind: 'orbit', x: e.clientX, y: e.clientY }; return; }
     if (e.button !== 0) return;
     const h = hitAt(e);
     if (!h) { if (tool === 'pen' || tool === 'eraser') { pushUndo(); drag = { kind: 'paint' }; last = null; } return; } // the stroke starts once it reaches the model
@@ -164,6 +168,12 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
   };
   canvas.onpointermove = (e) => {
     if (!drag) return;
+    if (drag.kind === 'pan') {
+      const r = canvas.getBoundingClientRect(), k = (2 * dist * Math.tan((camera.fov * Math.PI / 180) / 2)) / Math.max(1, r.height);
+      const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+      target.addScaledVector(right, -(e.clientX - drag.x) * k).addScaledVector(up, (e.clientY - drag.y) * k); clampTarget();
+      drag.x = e.clientX; drag.y = e.clientY; return;
+    }
     if (drag.kind === 'orbit') { yaw -= (e.clientX - drag.x) * 0.01; pitch = Math.max(-1.2, Math.min(1.2, pitch + (e.clientY - drag.y) * 0.01)); drag.x = e.clientX; drag.y = e.clientY; return; }
     const h = hitAt(e); if (!h) { last = null; return; }
     if (tool !== 'pen' && tool !== 'eraser') return;
@@ -174,8 +184,20 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
     last = h; commit();
   };
   canvas.onpointerup = () => { drag = null; last = null; };
-  canvas.onwheel = (e) => { e.preventDefault(); dist = Math.max(45, Math.min(260, dist * (e.deltaY > 0 ? 1.1 : 0.9))); };
-  document.querySelectorAll('#paint-editor [data-view]').forEach((b) => { b.onclick = () => { yaw = { front: 0, back: Math.PI, left: Math.PI / 2, right: -Math.PI / 2 }[b.dataset.view]; pitch = 0.1; }; });
+  // the wheel zooms toward the spot under the cursor (the model point, or the point at the view's depth), so you can
+  // zoom straight into a hand or the face; zooming all the way out drifts back to the whole body
+  canvas.onwheel = (e) => {
+    e.preventDefault();
+    const nd = Math.max(14, Math.min(260, dist * (e.deltaY > 0 ? 1.12 : 0.88)));
+    const f = nd / dist;
+    const h = hitAt(e);
+    let pt = h ? h.p : null;
+    if (!pt) { pt = new THREE.Vector3(); ray.ray.at(camera.position.distanceTo(target), pt); }
+    target.lerp(pt, 1 - f); // keeps the spot under the cursor fixed while dist scales by f
+    if (f > 1 && nd > 120) target.lerp(HOME, Math.min(1, (nd - 120) / 140));
+    dist = nd; clampTarget();
+  };
+  document.querySelectorAll('#paint-editor [data-view]').forEach((b) => { b.onclick = () => { yaw = { front: 0, back: Math.PI, left: Math.PI / 2, right: -Math.PI / 2 }[b.dataset.view]; pitch = 0.1; target.copy(HOME); dist = 150; }; });
   const onKey = (e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); }
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); $('pe-undo').onclick(); }

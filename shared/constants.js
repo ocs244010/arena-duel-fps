@@ -37,6 +37,8 @@ export const WEAPONS = {
 };
 export const WEAPON_NAMES = ['none', 'knife', 'ak', 'handgun', 'grenade', 'rocket', 'lightning', 'sr', 'plasma'];
 // spawn loadout / key order: 1 Handgun, 2 AK, 3 SR, 4 Knife
+// Guns have a magazine (mag rounds, reload ms): the reserve stays infinite, but an empty magazine has to be reloaded
+// (R, or automatically when you pull the trigger on an empty one). Switching weapons cancels a reload.
 export const ACTIVE_WEAPONS = [WEAPONS.SHOTGUN, WEAPONS.MACHINEGUN, WEAPONS.RAIL, WEAPONS.GAUNTLET];
 export const WEAPON_ORDER = ACTIVE_WEAPONS;
 // Weapon rule chosen by whoever sets up the match (rules.loadout): which weapons everyone spawns with. Each single-gun
@@ -50,12 +52,13 @@ export const LOADOUTS = {
 };
 
 export const WEAPON_DEFS = {
-  [WEAPONS.GAUNTLET]: { name: 'Knife', key: 'knife', damage: 45, refire: 400, range: 34, hitscan: true, melee: true, ammoStart: -1 },
-  [WEAPONS.MACHINEGUN]: { name: 'AK', key: 'ak', damage: 14, refire: 95, hitscan: true, spread: 160, range: 8192, ammoStart: -1, ammoMax: -1 },
-  [WEAPONS.SHOTGUN]: { name: 'Handgun', key: 'handgun', damage: 20, refire: 190, hitscan: true, spread: 90, range: 8192, ammoStart: -1, ammoMax: -1 },
+  // Knife: left click slashes for 50 (0.4 s); right click is a heavy stab (1 s) that kills from behind and does 50 from the front.
+  [WEAPONS.GAUNTLET]: { name: 'Knife', key: 'knife', damage: 50, refire: 400, heavyRefire: 1000, range: 34, hitscan: true, melee: true, ammoStart: -1 },
+  [WEAPONS.MACHINEGUN]: { name: 'AK', key: 'ak', damage: 14, refire: 95, hitscan: true, spread: 160, range: 8192, ammoStart: -1, ammoMax: -1, mag: 30, reload: 2200 },
+  [WEAPONS.SHOTGUN]: { name: 'Handgun', key: 'handgun', damage: 20, refire: 190, hitscan: true, spread: 90, range: 8192, ammoStart: -1, ammoMax: -1, mag: 12, reload: 1500 },
   [WEAPONS.ROCKET]: { name: 'Rocket Launcher', key: 'rocket', damage: 100, refire: 800, speed: 900, splashDamage: 100, splashRadius: 120, ammoStart: 10, ammoPickup: 5, ammoMax: 200, projectile: true },
   [WEAPONS.LIGHTNING]: { name: 'Lightning Gun', key: 'lightning', damage: 8, refire: 50, hitscan: true, range: 768, ammoStart: 60, ammoPickup: 60, ammoMax: 200 },
-  [WEAPONS.RAIL]: { name: 'SR', key: 'sr', damage: 100, refire: 1350, hitscan: true, range: 8192, ammoStart: -1, ammoMax: -1 },
+  [WEAPONS.RAIL]: { name: 'SR', key: 'sr', damage: 100, refire: 1350, hitscan: true, range: 8192, ammoStart: -1, ammoMax: -1, mag: 5, reload: 3000, oneShot: true }, // SR: any hit kills
   [WEAPONS.PLASMA]: { name: 'Plasma Gun', key: 'plasma', damage: 20, refire: 100, speed: 2000, splashDamage: 15, splashRadius: 20, ammoStart: 50, ammoPickup: 30, ammoMax: 200, projectile: true },
 };
 
@@ -136,14 +139,14 @@ export const playerColorHex = (i, fallback) => (Number.isInteger(i) && PLAYER_CO
 // Practice bot difficulty tiers (menu labels -> Bot skill)
 export const BOT_TIERS = { easy: 0.12, normal: 0.4, hard: 0.62, pro: 0.82 }; // lowered (v2): every tier hits about half as often as before
 
-export const BUTTONS = { ATTACK: 1, JUMP: 2, CROUCH: 4, ZOOM: 8, SPRINT: 16 };
+export const BUTTONS = { ATTACK: 1, JUMP: 2, CROUCH: 4, ZOOM: 8, SPRINT: 16, RELOAD: 32 };
 
 export const LAG_COMP_MAX_MS = 250;
 export const HISTORY_TICKS = 64;
 
 export const EV = {
   FIRE: 1, HIT: 2, EXPLODE: 3, PICKUP: 4, PAIN: 5, DEATH: 6, RESPAWN: 7, JUMP: 8, LAND: 9, FOOTSTEP: 10,
-  ITEM_RESPAWN: 11, RAIL_TRAIL: 12, BULLET_IMPACT: 13, JUMPPAD: 14, TELEPORT: 15, WEAPON_CHANGE: 16, NOAMMO: 17,
+  ITEM_RESPAWN: 11, RAIL_TRAIL: 12, BULLET_IMPACT: 13, JUMPPAD: 14, TELEPORT: 15, WEAPON_CHANGE: 16, NOAMMO: 17, RELOAD: 32,
   MATCH_START: 18, MATCH_END: 19, ROUND_START: 20, ROUND_END: 21, GIB: 22, LG_HIT: 23, COUNTDOWN: 24, MAJOR_WARN: 25, FALL_DAMAGE: 26, STEP: 27,
   AWARD: 28, LEAD: 29, FRAGS_LEFT: 30, TIME_WARN: 31,   // announcer: medals (award: AWARDS), lead changes (status: taken/lost/tied), N frags left, N-minute warning
 };

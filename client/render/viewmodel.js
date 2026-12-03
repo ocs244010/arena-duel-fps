@@ -8,7 +8,7 @@
 // gauntlet blade that spins up with a motion-blur ring. Both arms are built per weapon with a hand posed on its
 // grip and, for two-handed weapons, a second hand under the fore-end. Live parts use this instance's own materials.
 import * as THREE from 'three';
-import { WEAPONS, WEAPON_DROP_TIME, WEAPON_RAISE_TIME, playerColorHex } from '../../shared/constants.js';
+import { WEAPONS, WEAPON_DEFS, WEAPON_DROP_TIME, WEAPON_RAISE_TIME, playerColorHex } from '../../shared/constants.js';
 import { makeWeaponMesh, weaponColor, KNIFE_TILT } from './weapons.js';
 import { skinMaterials, skinFor, SKIN_NAMES } from './playermodel.js';
 import { getSheet, MUZZLE_ROW, MUZZLE_FRAMES } from './particles.js';
@@ -169,7 +169,12 @@ export class ViewModel {
     const model = holder.userData.model, live = model.userData.live;
     const firing = now < this.firingUntil;
     // switching: the gun swings down and to the right out of the frame (drop), then back up (raise)
-    const drop = switchDrop(p.weaponState, p.weaponTime, WEAPON_DROP_TIME, WEAPON_RAISE_TIME);
+    let drop = switchDrop(p.weaponState, p.weaponTime, WEAPON_DROP_TIME, WEAPON_RAISE_TIME);
+    // reloading: the gun dips and tilts down while the magazine is swapped, then comes back up
+    if (p.weaponState === 'reloading' && WEAPON_DEFS[w] && WEAPON_DEFS[w].reload) {
+      const prog = 1 - Math.max(0, Math.min(1, p.weaponTime / WEAPON_DEFS[w].reload));
+      drop = Math.max(drop, Math.sin(Math.PI * Math.min(1, prog * 1.15)) * 0.55);
+    }
     // sway from view angle deltas (lags the view a little, springs back)
     const yaw = view.angles[1], pitch = view.angles[0];
     let dy = yaw - this.lastYaw; if (dy > 180) dy -= 360; if (dy < -180) dy += 360;
