@@ -49,7 +49,14 @@ on the same server; the bot leaves automatically when a second human joins.
   100 health, a 3-2-1 countdown before each round, a round ends at the first kill or after
   90 s in favour of the healthier player, first to 6 rounds wins). Applies to practice and to P2P hosting; the guest
   receives the host's mode and map in the handshake. A dedicated server keeps its `--mode`.
-- **Physics**: *VQ3* (vanilla Quake 3 movement, the default) or *CPM* (Challenge ProMode air control). A match
+- **Physics**: *Apex* (the default, shown as キビキビ - `APEX` in `shared/constants.js`: Valorant-crisp ground movement,
+  accelerate 50 and friction 30, so full speed in about 2 ticks and a stop in about 4; walking (70 % speed) unless
+  Shift / SPRINT is held; a jump tapped up to 150 ms before landing fires on touchdown; Source air
+  strafing with the air wish speed capped at 30 and airaccelerate 12, so with D held and the view turned 90 degrees
+  in half a second the flight turns 95 degrees instead of vq3's 25), *VQ3* (vanilla Quake 3 movement) or *CPM*
+  (Challenge ProMode air control). Bullets and the knife cause no knockback (only rocket blasts push), and the
+  character voices (jump / pain / death grunts) are off. The local view is blended between simulation ticks (`ClientGame.localView`), so
+  movement looks smooth on 120 / 144 Hz displays instead of stepping at 60 Hz. A match
   rule like the mode: the host picks it, the guest receives it in the WELCOME / MAPCHANGE `rules.physics` and both
   the server and the client prediction run the same code (`shared/pmove.js`, `ctx.physics`). CPM keeps vq3 ground
   acceleration and friction and `pm_airaccelerate 1` for diagonal strafes, and adds the CPMA air rules: a pure

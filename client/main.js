@@ -13,7 +13,7 @@ import { isTouchDevice, setupTouchControls } from './touch.js';
 import { Hud } from './hud.js';
 import { Renderer } from './render/renderer.js';
 import { SKIN_PALETTE } from './render/playermodel.js';
-import { openPaintEditor, loadPaint } from './skinpaint.js';
+import { openPaintEditor, loadPaint, renderPreview } from './skinpaint.js';
 import { AudioEngine } from './audio/audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -58,13 +58,14 @@ const interpLabel = () => { $('opt-interp-v').textContent = settings.interp + '�
 interpLabel();
 $('opt-interp').oninput = (e) => { settings.interp = +e.target.value; interpLabel(); if (cg) cg.interpSnaps = settings.interp; save(); };
 // physics rule (host side, like map / mode): vq3 or CPM air control; a dedicated server keeps its own rules
-const PHYSICS_BLURB = { vq3: 'ふつうの動き（迷ったらこちら）', cpm: '上級者向け：ジャンプ中に前キーを押すと空中で曲がれる、A/Dの空中移動が鋭い' };
+const PHYSICS_BLURB = { apex: 'おすすめ：押した瞬間に動き、離すとピタッと止まる。ふだんは歩きで、SHIFTを押している間だけダッシュ。ジャンプ中にA/Dを押しながらマウスを回すと空中で曲がれる', vq3: '元の動き（Quake 3の標準）', cpm: '上級者向け：ジャンプ中に前キーを押すと空中で曲がれる、A/Dの空中移動が鋭い' };
 // weapon rule (rules.loadout): decided by whoever sets up the match - the room's host, or you when practising
 const LOADOUT_BLURB = { all: 'ハンドガン・AK・SR・ナイフを全部持ち、自由に持ち替えられる', ak: '全員AKとナイフだけ。中距離の撃ち合い', sr: '全員SRとナイフだけ。一発勝負の狙撃戦', handgun: '全員ハンドガンとナイフだけ。近〜中距離の撃ち合い', knife: '全員ナイフだけ。近づいて切る' };
 if (!LOADOUT_BLURB[settings.loadout]) settings.loadout = 'all';
 $('loadout').value = settings.loadout; $('loadout-blurb').textContent = LOADOUT_BLURB[settings.loadout];
 $('loadout').onchange = (e) => { settings.loadout = e.target.value; $('loadout-blurb').textContent = LOADOUT_BLURB[settings.loadout]; save(); pushRules(); };
-if (!PHYSICS.includes(settings.physics)) settings.physics = 'vq3';
+if (!PHYSICS.includes(settings.physics)) settings.physics = 'apex';
+if (!settings.apexIntro) { settings.apexIntro = true; settings.physics = 'apex'; save(); } // the Apex-style movement becomes everyone's default once
 $('physics').value = settings.physics; $('physics-blurb').textContent = PHYSICS_BLURB[settings.physics];
 $('physics').onchange = (e) => { settings.physics = e.target.value; $('physics-blurb').textContent = PHYSICS_BLURB[settings.physics]; save(); pushRules(); };
 // ---- identity: skin + colour (sent in JOIN, echoed in snapshots so the opponent sees them) ----
@@ -82,6 +83,7 @@ function refreshIdentity() {
   [...$('colors').children].forEach((d, i) => d.classList.toggle('on', i === settings.color));
   $('color-name').textContent = COLOR_JA[PLAYER_COLORS[settings.color].name] || PLAYER_COLORS[settings.color].name;
   drawSkinPreview($('skin-preview'), settings.skin, PLAYER_COLORS[settings.color].hex);
+  renderPreview($('skin-preview'), settings.skin, PLAYER_COLORS[settings.color].hex); // the 3D model with your drawing (the flat figure stays if WebGL fails)
   $('paint-note').textContent = loadPaint(settings.skin) ? '描いた絵があります' : '';
 }
 // paint editor: draw on the chosen skin; a save during a match is sent to the others right away
@@ -89,20 +91,22 @@ $('btn-paint').onclick = () => openPaintEditor({ skin: settings.skin, skinName: 
   refreshIdentity();
   if (saved && cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
 } });
-// Menu preview: a small 2D figure in the skin's palette (armour / plate / undersuit / flesh) with the chosen colour
-// on the visor and the chest stripe, the same parts the third-person model lights up.
+// Menu preview: a small 2D figure of the character (the plain body: the same silhouette as the 3D model).
 function drawSkinPreview(canvas, skin, colorHex) {
   const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, pal = SKIN_PALETTE[skin] || SKIN_PALETTE.plain;
   const rgb = (c, k = 1) => `rgb(${c.map((v) => Math.round(Math.min(1, v * k) * 255)).join(',')})`;
   const col = hexCss(colorHex);
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(W / 2, H - 8, 26, 6, 0, 0, Math.PI * 2); ctx.fill(); // blob shadow
-  if (pal.plain) { // plain white mannequin
-    const w = '#ececea', e = (x, y, rx, ry) => { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); };
-    ctx.fillStyle = w;
-    e(40, 98, 6, 18); e(56, 98, 6, 18); e(38, 116, 8, 4); e(58, 116, 8, 4);                          // legs, feet
-    e(48, 74, 13, 9); e(48, 58, 16, 17); e(26, 62, 4.5, 17); e(70, 62, 4.5, 17); e(26, 80, 4, 4); e(70, 80, 4, 4); // waist, chest, arms, hands
-    e(48, 39, 3.5, 4); e(48, 27, 10, 12);                                                              // neck, head
+  if (pal.plain) { // the めっちゃカメレオン figure: round head, a short neck, a soft block body, tube arms and legs
+    const pill = (x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); };
+    ctx.fillStyle = '#ececea';
+    pill(37, 72, 10.5, 47, 5.2); pill(48.5, 72, 10.5, 47, 5.2);  // legs (rounded ends, no feet)
+    pill(23.5, 37, 9.5, 47, 4.7); pill(63, 37, 9.5, 47, 4.7);    // arms (rounded ends, no hands)
+    pill(31, 34, 34, 13, 6.5);                                   // shoulders
+    pill(34.5, 36, 27, 45, 8);                                   // body
+    pill(43, 26, 10, 12, 3);                                     // neck
+    ctx.beginPath(); ctx.arc(48, 21, 11.5, 0, Math.PI * 2); ctx.fill(); // head
     return;
   }
   const rect = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
@@ -121,6 +125,7 @@ function drawSkinPreview(canvas, skin, colorHex) {
 function hexCss(h) { return '#' + (h >>> 0).toString(16).padStart(6, '0'); }
 refreshIdentity();
 // ---- keys: the bindings table (click a binding, press a key / mouse button / wheel; Esc cancels) ----
+if (!settings.sprintIntro) { settings.sprintIntro = true; if (settings.keys && Array.isArray(settings.keys.crouch)) settings.keys.crouch = settings.keys.crouch.filter((c) => c !== 'ShiftLeft'); save(); } // Shift moved from crouch to sprint
 settings.keys = normalizeBindings(settings.keys);
 let listening = null; // { action, btn } while a rebind waits for a key
 function buildKeys() {
@@ -152,7 +157,7 @@ function updateHelp() {
   const k = settings.keys, one = (a) => (k[a].length ? keyLabel(k[a][0]) : '-');
   const move = ['forward', 'left', 'back', 'right'].map(one); const moveTxt = move.every((m) => m.length === 1) ? move.join('') : move.join('/');
   const w1 = one('weapon1'), w4 = one('weapon4'), wheel = k.nextweapon.some((c) => c.startsWith('Wheel')) ? ' / ホイール' : '';
-  $('help').textContent = `${moveTxt} 移動 · ${one('jump')} ジャンプ · ${one('crouch')} しゃがむ · ${one('attack')} 撃つ · ${w1}-${w4}${wheel} 武器 · ${one('scoreboard')} スコア · Esc メニュー`;
+  $('help').textContent = `${moveTxt} 移動 · ${one('jump')} ジャンプ · ${one('sprint')} ダッシュ · ${one('crouch')} しゃがむ · ${one('attack')} 撃つ · ${w1}-${w4}${wheel} 武器 · ${one('scoreboard')} スコア · Esc メニュー`;
 }
 // capture-phase listeners so a rebind press never reaches the game (and Esc in the middle of one only cancels it)
 document.addEventListener('keydown', (e) => { if (!listening) return; e.preventDefault(); e.stopImmediatePropagation(); if (e.code === 'Escape') cancelRebind(); else if (e.code) finishRebind(e.code); }, true);
@@ -367,7 +372,7 @@ let rulesTimer = 0;
 function showRules(mapId, mode, rules = {}) {
   const el = $('rules-info'); if (!el) return;
   const map = (MAPS.find((mp) => mp.id === mapId) || {}).title || mapId;
-  el.textContent = `この試合のルール：${map} ・ ${mode === 'arena' ? 'アリーナ' : 'デュエル'} ・ 武器 ${LOADOUT_JA[(rules && rules.loadout) || 'all'] || '全部使える'} ・ 動き ${(rules && rules.physics) === 'cpm' ? 'CPM' : 'VQ3'}`;
+  el.textContent = `この試合のルール：${map} ・ ${mode === 'arena' ? 'アリーナ' : 'デュエル'} ・ 武器 ${LOADOUT_JA[(rules && rules.loadout) || 'all'] || '全部使える'} ・ 動き ${({ apex: 'キビキビ', vq3: 'VQ3', cpm: 'CPM' })[(rules && rules.physics) || 'apex'] || 'キビキビ'}`;
   el.classList.remove('hidden'); clearTimeout(rulesTimer); rulesTimer = setTimeout(() => el.classList.add('hidden'), 9000);
 }
 async function changeMap(game, m) {
@@ -516,6 +521,6 @@ function spectatorView() {
   return { origin: [...r.origin], viewHeight: r.snap.vh || 26, angles: [r.angles[0], r.angles[1], 0], velocity: r.snap.v || [0, 0, 0], ducked: false, ground: !!r.snap.g, dead: false, player: cg.game.players.get(r.id) };
 }
 
-function DEFAULT_SETTINGS() { return { name: 'プレイヤー', server: '', sens: 5, fov: 100, vol: 0.8, interp: 2, bigCrosshair: false, lite: true, renderScale: 100, map: 'arena_duel', mode: 'duel', loadout: 'all', botSkill: 'normal', physics: 'vq3', skin: 'plain', color: 5, keys: {} }; }
+function DEFAULT_SETTINGS() { return { name: 'プレイヤー', server: '', sens: 5, fov: 100, vol: 0.8, interp: 2, bigCrosshair: false, lite: true, renderScale: 100, map: 'arena_duel', mode: 'duel', loadout: 'all', botSkill: 'normal', physics: 'apex', skin: 'plain', color: 5, keys: {} }; }
 function load() { try { return { ...DEFAULT_SETTINGS(), ...JSON.parse(localStorage.getItem('arena-settings') || '{}') }; } catch { return DEFAULT_SETTINGS(); } }
 function save() { try { localStorage.setItem('arena-settings', JSON.stringify(settings)); } catch {} }

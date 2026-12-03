@@ -141,6 +141,9 @@ export class GameSession {
           // never more than MAX_CMD_RATE per second, and never let the queue grow past MAX_CMD_QUEUE.
           if (p.cmdQueue.length >= MAX_CMD_QUEUE) { c.cmdsDropped++; continue; }
           const now = this.game.time;
+          // a new Game (map / rule change) restarts game.time at 0: stamps from the old game would otherwise look
+          // "less than a second old" for as long as the old match ran, and every command would be dropped
+          if (c.cmdWindow.length && c.cmdWindow[c.cmdWindow.length - 1] > now) c.cmdWindow.length = 0;
           while (c.cmdWindow.length && c.cmdWindow[0] <= now - 1000) c.cmdWindow.shift();
           if (c.cmdWindow.length >= MAX_CMD_RATE) { c.cmdsDropped++; continue; }
           c.cmdWindow.push(now);
@@ -268,6 +271,7 @@ export class GameSession {
     for (const c of this.clients.values()) if (c.joined) { const p = game.addPlayer(c.id, c.name, { skin: c.skin, color: c.color }); const op = old.players.get(c.id); if (op) p.ping = op.ping; }
     for (const [id, b] of this.bots) { const p = game.addPlayer(id, b.p.name, { isBot: true }); this.bots.set(id, new Bot(game, p, { skill: b.skill, seed: this.opts.seed + id })); }
     this.game = game;
+    for (const c of this.clients.values()) c.cmdWindow = []; // the rate window counts in game.time, which restarts at 0
     while (hadBots && this.bots.size < wantBots) this.addBot(undefined, botSkill);
     // hold the countdown until every client has rebuilt its game for this map
     this.pendingLoads = new Set(this.humans().map((c) => c.id));

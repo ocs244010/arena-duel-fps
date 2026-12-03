@@ -52,6 +52,7 @@ export const SURFACE_OF = {
 export const SURFACES = ['plate', 'grate', 'stone', 'trim'];
 const SURFACE_REACH = 48;                    // how far below the feet the floor may be and still name the step (a landing traces from the frame it touched down)
 export const CEILING = 0.95;                 // soft-clip ceiling after the limiter (Chrome's compressor alone lets summed peaks exceed 0 dBFS)
+export const BODY_VOICE = false;              // character voices (grunts) off
 export const MAX_VOICES = 48;                // oldest one-shot voice is dropped beyond this
 // Damage events are voiced per tick, not per event: shared/game.js emits one EV.HIT / EV.PAIN per shotgun pellet (and per
 // splash victim), so HITs per attacker and PAINs per target that arrive within one tick window are summed into a single
@@ -486,7 +487,9 @@ export class AudioEngine {
     const skin = p.skin || Object.keys(SKIN_VOICE_PITCH).find((k) => String(p.name || '').toLowerCase().includes(k));
     return SKIN_VOICE_PITCH[skin] || 1;
   }
+  // Character voices (jump / pain / death grunts, the hard-landing grunt) are switched off: the plain body is silent.
   jump(origin, local) {
+    if (!BODY_VOICE) return null;
     { const v = this.sfx(`${this.bodySkin}.jump`, this.bodyBus(local), origin, local); if (v) return v; }
     const v = this.voice(this.bodyBus(local), origin, { local, gain: T.jump }); const t = this.now();
     this.grunt(v, t, t + 0.14, { f0: 200, f1: 150, formants: [650, 1150, 2500], formantsEnd: [500, 900, 2300], peak: 1, attack: 0.012, breath: 0.25 });
@@ -496,7 +499,7 @@ export class AudioEngine {
   // Landing: the body thud (the player's mass, the same on every floor) under a surface layer: plate clank partials, grating
   // ring + rattle, stone grit + debris, or a muffled slap on trims / pads. `surface` is one of SURFACES (see surfaceAt()).
   land(origin, local, hard, surface = 'plate') {
-    if (this.hasSample('land')) { const v = this.sfx('land', this.bodyBus(local), origin, local, { gain: hard ? 1 : 0.55 }); if (hard) this.sfx(`${this.bodySkin}.fall`, this.bodyBus(local), origin, local, { gain: 0.7 }); return v; }
+    if (this.hasSample('land')) { const v = this.sfx('land', this.bodyBus(local), origin, local, { gain: hard ? 1 : 0.55 }); if (hard && BODY_VOICE) this.sfx(`${this.bodySkin}.fall`, this.bodyBus(local), origin, local, { gain: 0.7 }); return v; }
     const key = (hard ? 'landHard' : 'landSoft') + (surface === 'plate' ? '' : surface[0].toUpperCase() + surface.slice(1));
     const v = this.voice(this.bodyBus(local), origin, { local, gain: T[key] ?? (hard ? T.landHard : T.landSoft) }); const t = this.now(); const d = this.drive(v, 2);
     this.noise(v, t, t + (hard ? 0.16 : 0.07), { type: 'lowpass', freq: hard ? 700 : 900, freqEnd: 90, peak: 1, attack: 0.002, dest: d });
@@ -515,7 +518,7 @@ export class AudioEngine {
       for (const [f, a, dur] of [[1100, 0.3, 0.08], [2400, 0.18, 0.06]]) this.osc(v, 'sine', f, t, t + dur * k, { peak: a * s, attack: 0.001 });  // plate clank
       this.noise(v, t, t + 0.02, { type: 'bandpass', freq: 2500, q: 1, peak: 0.5 * s, attack: 0.001 });
     }
-    if (hard) this.grunt(v, t + 0.02, t + 0.24, { f0: 150, f1: 95, formants: [550, 1000, 2400], peak: 0.7, attack: 0.02, breath: 0.3 });
+    if (hard && BODY_VOICE) this.grunt(v, t + 0.02, t + 0.24, { f0: 150, f1: 95, formants: [550, 1000, 2400], peak: 0.7, attack: 0.02, breath: 0.3 });
     return v;
   }
   // Footstep: bright "tap" transient (3-4.5 kHz, where the HRTF gives 12-18 dB of interaural level difference so the step is
@@ -566,6 +569,7 @@ export class AudioEngine {
   // Pain in four tiers by remaining health (Q3 pain100/75/50/25): light (>= 75), mid (50-74), heavy (25-49), critical (< 25):
   // lower, longer and shakier as health drops. `id` is the grunting player (unused here; read by the live audit's instrumentation).
   pain(origin, local, health, id) {
+    if (!BODY_VOICE) return null;
     const tier = health < 25 ? 3 : health < 50 ? 2 : health < 75 ? 1 : 0;
     { const v = this.sfx(`${this.bodySkin}.pain${[100, 75, 50, 25][tier]}`, this.bodyBus(local), origin, local); if (v) return v; }
     const v = this.voice(this.bodyBus(local), origin, { local, gain: [T.painLight, T.painMid, T.painHeavy, T.painCritical][tier] }); const t = this.now();
@@ -576,6 +580,8 @@ export class AudioEngine {
     return v;
   }
   death(origin, local, gib) {
+    if (!BODY_VOICE && !gib) return null;
+    if (!BODY_VOICE) { const v = this.sfx('gib', this.bodyBus(local), origin, local); if (v) { this.sfx('gibImpact', 'impacts', origin, false, { delay: 0.25 + this.rand() * 0.2, gain: 0.6 }); return v; } }
     if (this.hasSample(`${this.bodySkin}.death`)) { if (gib) { const v = this.sfx('gib', this.bodyBus(local), origin, local); this.sfx('gibImpact', 'impacts', origin, false, { delay: 0.25 + this.rand() * 0.2, gain: 0.6 }); return v; } return this.sfx(`${this.bodySkin}.death`, this.bodyBus(local), origin, local); }
     const v = this.voice(this.bodyBus(local), origin, { local, gain: gib ? T.gib : T.death }); const t = this.now();
     if (gib) {

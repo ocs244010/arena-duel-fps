@@ -197,6 +197,8 @@ export class ClientGame {
     this.seq++;
     // vt: the server time whose remote positions we are showing right now (see renderTime); the server rewinds hitscan to it
     const cmd = { seq: this.seq, forward: input.forward, right: input.right, up: input.up, buttons: input.buttons, angles: [input.pitch, input.yaw, 0], weapon: input.weapon, vt: Math.round(this.renderTime()) };
+    // render smoothing: remember where this tick started, so localView can blend from it to the new position
+    this.viewFrom = copy(p.ps.origin); this.viewFromAt = performance.now();
     const events = this.game.runPlayerCommand(p, cmd, true);
     if (p.ps.stepTime) {
       const now = performance.now();
@@ -262,6 +264,14 @@ export class ClientGame {
     const p = this.predicted;
     if (!p) return null;
     const o = copy(p.ps.origin);
+    // The simulation moves the player 60 times a second; a display refreshing faster would show the motion in 60 Hz
+    // steps (judder on 120/144 Hz screens). Blend from where the latest tick started to where it ended over the tick's
+    // duration - at most one tick behind, never ahead of the simulation. Skipped across teleports / respawns.
+    if (this.viewFrom && !p.dead) {
+      const t = Math.min(1, Math.max(0, (now - this.viewFromAt) / TICK_MS));
+      const dx = o[0] - this.viewFrom[0], dy = o[1] - this.viewFrom[1], dz = o[2] - this.viewFrom[2];
+      if (dx * dx + dy * dy + dz * dz < 64 * 64) { o[0] = this.viewFrom[0] + dx * t; o[1] = this.viewFrom[1] + dy * t; o[2] = this.viewFrom[2] + dz * t; }
+    }
     if (this.errorOffset) {
       const t = (now - this.errorTime) / 100; // decay over 100 ms
       if (t >= 1) this.errorOffset = null;

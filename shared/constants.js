@@ -100,11 +100,17 @@ export const ITEM_HALF = 15;
 // alive wins, or most frags if the timelimit runs out first. ZONE below shrinks a circular safe area over the
 // match so players can't simply hide out the clock; standing outside it costs health periodically.
 export const MATCH = {
-  duel: { timelimit: 5 * 60 * 1000, fraglimit: 0, respawnMin: 1700, respawnForce: 5000, warmup: 3000, intermission: 30000, physics: 'vq3' },
-  arena: { rounds: 10, roundTimelimit: 90 * 1000, respawnMin: 0, respawnForce: 0, roundRest: 2000, roundCountdown: 3000, warmup: 3000, intermission: 30000, physics: 'vq3' },
+  duel: { timelimit: 5 * 60 * 1000, fraglimit: 0, respawnMin: 1700, respawnForce: 5000, warmup: 3000, intermission: 30000, physics: 'apex' },
+  arena: { rounds: 10, roundTimelimit: 90 * 1000, respawnMin: 0, respawnForce: 0, roundRest: 2000, roundCountdown: 3000, warmup: 3000, intermission: 30000, physics: 'apex' },
   royale: { timelimit: 6 * 60 * 1000, fraglimit: 0, respawnMin: 0, respawnForce: 0, warmup: 3000, intermission: 30000, physics: 'vq3' },
 };
-export const PHYSICS = ['vq3', 'cpm'];
+export const PHYSICS = ['apex', 'vq3', 'cpm'];
+// 'apex' (the default): Valorant-crisp ground movement - full speed in about 2 ticks and a stop in about 4 (accelerate 50,
+// friction 30 instead of Q3's 10 / 6) - walking by default and running only while SPRINT (Shift) is held (walkScale of
+// the run speed), plus Source air strafing:
+// the air wish speed is capped at 30 with a strong air acceleration, so holding A or D while turning the mouse bends
+// the flight (Q3 vq3's airaccelerate 1 barely does), while holding W in the air adds nothing (no air speed gain).
+export const APEX = { accelerate: 50, friction: 30, airaccelerate: 12, airwishspeed: 30, walkScale: 0.7 };
 // Battle royale lobby size and shrinking-zone tuning. maxPlayers is this mode's player cap (session.js/server use it
 // as the default maxClients when no explicit cap is given); the rest governs the zone: it starts at startRadius
 // (centred on the map origin, which every map is built around) and shrinks linearly to endRadius over the window
@@ -130,7 +136,7 @@ export const playerColorHex = (i, fallback) => (Number.isInteger(i) && PLAYER_CO
 // Practice bot difficulty tiers (menu labels -> Bot skill)
 export const BOT_TIERS = { easy: 0.12, normal: 0.4, hard: 0.62, pro: 0.82 }; // lowered (v2): every tier hits about half as often as before
 
-export const BUTTONS = { ATTACK: 1, JUMP: 2, CROUCH: 4, ZOOM: 8 };
+export const BUTTONS = { ATTACK: 1, JUMP: 2, CROUCH: 4, ZOOM: 8, SPRINT: 16 };
 
 export const LAG_COMP_MAX_MS = 250;
 export const HISTORY_TICKS = 64;

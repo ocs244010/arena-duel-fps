@@ -7,19 +7,19 @@ import { BUTTONS, WEAPONS } from '../shared/constants.js';
 
 export const ACTIONS = [
   ['forward', '前進'], ['back', '後退'], ['left', '左へ移動'], ['right', '右へ移動'],
-  ['jump', 'ジャンプ'], ['crouch', 'しゃがむ'], ['attack', '撃つ'], ['zoom', '構える'],
+  ['jump', 'ジャンプ'], ['sprint', 'ダッシュ（押している間）'], ['crouch', 'しゃがむ'], ['attack', '撃つ'], ['zoom', '構える'],
   ['weapon1', 'ハンドガン'], ['weapon2', 'AK'], ['weapon3', 'SR'], ['weapon4', 'ナイフ'],
   ['nextweapon', '次の武器'], ['prevweapon', '前の武器'], ['scoreboard', 'スコア表示（押している間）'],
 ];
 export const DEFAULT_BINDINGS = {
   forward: ['KeyW', 'ArrowUp'], back: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
-  jump: ['Space'], crouch: ['ControlLeft', 'KeyC', 'ShiftLeft'], attack: ['Mouse0'], zoom: ['Mouse2'],
+  jump: ['Space'], sprint: ['ShiftLeft'], crouch: ['ControlLeft', 'KeyC'], attack: ['Mouse0'], zoom: ['Mouse2'],
   weapon1: ['Digit1'], weapon2: ['Digit2'], weapon3: ['Digit3'], weapon4: ['Digit4'],
   nextweapon: ['WheelDown', 'KeyE'], prevweapon: ['WheelUp', 'KeyQ'], scoreboard: ['Tab'],
 };
 // slot order: 1 Handgun, 2 AK, 3 SR, 4 Knife (ids kept from the old Q3 enum - see constants.js ACTIVE_WEAPONS)
 const WEAPON_ACTION = { weapon1: WEAPONS.SHOTGUN, weapon2: WEAPONS.MACHINEGUN, weapon3: WEAPONS.RAIL, weapon4: WEAPONS.GAUNTLET };
-const HELD = new Set(['forward', 'back', 'left', 'right', 'jump', 'crouch', 'attack', 'zoom']);
+const HELD = new Set(['forward', 'back', 'left', 'right', 'jump', 'sprint', 'crouch', 'attack', 'zoom']);
 const WHEEL_ORDER = [WEAPONS.GAUNTLET, WEAPONS.SHOTGUN, WEAPONS.MACHINEGUN, WEAPONS.RAIL];
 
 // Merge a stored bindings object with the defaults; anything malformed falls back to the default for that action.
@@ -96,7 +96,7 @@ export class Input {
       else if (a === 'nextweapon') this.cycleWeapon(1);
       else if (a === 'prevweapon') this.cycleWeapon(-1);
       else if (a === 'scoreboard') { this.onScoreboard(true); if (oneShot) setTimeout(() => this.onScoreboard(false), 800); }
-      else if (HELD.has(a)) { if (oneShot) this.pulse.add(a); else if (!mouse) this.held.add(a); }
+      else if (HELD.has(a)) { if (!oneShot && !mouse) this.held.add(a); this.pulse.add(a); } // pulse: a tap shorter than one tick still reaches the next sample
     }
   }
   release(code, mouse = false) {
@@ -156,6 +156,7 @@ export class Input {
     if (this.active('crouch')) { up = -127; buttons |= BUTTONS.CROUCH; }
     if (this.active('attack')) buttons |= BUTTONS.ATTACK;
     if (this.active('zoom')) buttons |= BUTTONS.ZOOM;
+    if (this.active('sprint') || this.touchVec.forward || this.touchVec.right) buttons |= BUTTONS.SPRINT; // touch: always runs
     this.pulse.clear();
     const weapon = this.weapon; this.weapon = 0;
     return { forward, right, up, buttons, pitch: this.pitch, yaw: this.yaw, weapon };

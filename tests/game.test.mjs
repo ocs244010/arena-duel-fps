@@ -302,7 +302,7 @@ test('lag compensation: hitscan rewinds targets to the shooter view time (histor
   const { g, a, b } = playing();
   place(a, -400, 0); place(b, 0, 0);
   // b runs +y at 320 ups for 30 ticks; history records one sample per tick
-  stepGame(g, 30, { 2: cmd({ forward: 127, angles: [0, 90, 0] }), 1: cmd({ angles: [0, 0, 0] }) });
+  stepGame(g, 30, { 2: cmd({ forward: 127, buttons: BUTTONS.SPRINT, angles: [0, 90, 0] }), 1: cmd({ angles: [0, 0, 0] }) });
   assert.ok(b.ps.origin[1] > 100, `moved ${b.ps.origin[1]}`);
   const now = g.time;
   const yAt = (t) => { const h = b.history.find((x) => x.time === t); return h ? h.origin[1] : null; };
@@ -397,7 +397,7 @@ test('bots: a 60 s duel on testbox is lively (frags, several weapons fired, stra
   assert.ok(fires > 25, `fires ${fires}`);
   const weaponsUsed = new Set([...Object.keys(a.shotsBy), ...Object.keys(b.shotsBy)]);
   assert.ok(weaponsUsed.size >= 3, `weapons used ${[...weaponsUsed]}`);
-  assert.ok(fast > 60, `ticks above 320 ups ${fast} (strafe jumping)`);
+  assert.ok(fast > 20, `ticks above 320 ups ${fast} (strafe jumping; the crisp apex ground friction keeps hops short)`);
   assert.ok(maxStill < 2 * TICK_RATE, `longest time standing still ${maxStill / TICK_RATE} s`);
   assert.ok(bots.some((bt) => bt.stats.strafeJumps > 3), 'strafe jumps happened');
 });

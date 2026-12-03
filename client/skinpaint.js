@@ -216,3 +216,45 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
   $('pe-cancel').onclick = () => close(false);
   ed = { close };
 }
+
+// ---- menu preview: the model with its saved paint, drawn once into a small 2D canvas ----
+// A small WebGL renderer of its own (kept between calls), rendered and copied right away; returns false when WebGL is
+// unavailable so the caller keeps its flat drawing.
+let previewRenderer = null, previewTicket = 0;
+export function renderPreview(canvas, skin, color) {
+  const ticket = ++previewTicket;
+  try {
+    if (!previewRenderer) {
+      previewRenderer = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), antialias: true, alpha: true });
+      previewRenderer.outputColorSpace = THREE.SRGBColorSpace; previewRenderer.setClearColor(0x000000, 0);
+    }
+  } catch { return false; }
+  const draw = (img) => {
+    if (ticket !== previewTicket) return;
+    const W = canvas.width, H = canvas.height, k = 3, r = previewRenderer;
+    r.setPixelRatio(1); r.setSize(W * k, H * k, false);
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a3328, 1.6));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(60, -40, 90); scene.add(sun);
+    const back = new THREE.DirectionalLight(0xb0c0ff, 0.7); back.position.set(-70, 50, 30); scene.add(back);
+    const model = new PlayerModel(scene, color, skin, 0);
+    model.shadow.visible = false;
+    model.armR.rotation.set(-0.1, 0, 0); model.armL.rotation.set(0.1, 0, 0);
+    model.root.rotation.z = -0.35; // turned a little, so it reads as 3D
+    let tex = null;
+    if (img) { tex = paintTexture(img); model.setPaintTexture(tex, skin); }
+    model.root.updateMatrixWorld(true);
+    const camera = new THREE.PerspectiveCamera(30, W / H, 1, 1000); camera.up.set(0, 0, 1);
+    camera.position.set(135, 0, 8); camera.lookAt(0, 0, 6);
+    r.render(scene, camera);
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(W / 2, H - 8, 26, 6, 0, 0, Math.PI * 2); ctx.fill(); // blob shadow
+    ctx.drawImage(r.domElement, 0, 0, W, H);
+    model.setPaintTexture(null, null); if (tex) tex.dispose(); model.dispose(); r.renderLists.dispose();
+  };
+  const saved = loadPaint(skin);
+  if (saved) { const im = new Image(); im.onload = () => draw(im); im.onerror = () => draw(null); im.src = saved.d; }
+  else draw(null);
+  return true;
+}

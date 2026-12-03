@@ -22,8 +22,8 @@ function run(ps, world, physics, c, n) {
 // a player 600 units up (airborne for the whole measurement: 1 s of fall is 400 units) moving +X at 320 ups
 function airborne(world, speed = 320) { const ps = standing(world); ps.origin = [0, 0, 600]; ps.velocity = [speed, 0, 0]; ps.groundEntity = false; return ps; }
 
-test('physics: vq3 is the default rule and an unset ctx.physics is bit-identical to vq3', () => {
-  assert.equal(MATCH.duel.physics, 'vq3'); assert.equal(MATCH.arena.physics, 'vq3');
+test('physics: apex is the default match rule; an unset ctx.physics in pmove is bit-identical to vq3', () => {
+  assert.equal(MATCH.duel.physics, 'apex'); assert.equal(MATCH.arena.physics, 'apex');
   assert.equal(PM.airaccelerate, 1);
   const world = flatWorld();
   const a = standing(world), b = standing(world);
@@ -31,8 +31,9 @@ test('physics: vq3 is the default rule and an unset ctx.physics is bit-identical
   const strafe = (i, ps) => { if (!ps.groundEntity) yaw -= 0.45; return cmd({ forward: 127, right: 127, buttons: ps.groundEntity ? 2 : 0, angles: [0, yaw, 0] }); };
   run(a, world, undefined, strafe, 300); yaw = 0; run(b, world, 'vq3', strafe, 300);
   assert.deepEqual(a.velocity, b.velocity); assert.deepEqual(a.origin, b.origin);
-  // an unknown rule value falls back to vq3 in the Game
-  assert.equal(new Game(roomMap(), { rules: { physics: 'bogus' } }).rules.physics, 'vq3');
+  // an unknown rule value falls back to the default (apex) in the Game
+  assert.equal(new Game(roomMap(), { rules: { physics: 'bogus' } }).rules.physics, 'apex');
+  assert.equal(new Game(roomMap(), { rules: { physics: 'vq3' } }).rules.physics, 'vq3');
   assert.equal(new Game(roomMap(), { rules: { physics: 'cpm' } }).rules.physics, 'cpm');
 });
 
@@ -122,4 +123,36 @@ test('the physics rule reaches pmove through the Game and the session sends it i
   snap = s.game.snapshot().players.find((p) => p.id === welcome.id);
   assert.equal(snap.sk, 'plain'); assert.equal(snap.col, 3);
   assert.equal(s.game.rules.physics, 'cpm');
+});
+
+test('apex: quicker start / stop on the ground and Source air strafing that follows the view', async () => {
+  const { pmove } = await import('../shared/pmove.js');
+  const world = flatWorld();
+  const measure = (physics) => {
+    const ps = standing(world); let t1 = 0, t2 = 0;
+    while (Math.hypot(ps.velocity[0], ps.velocity[1]) < 300 && t1 < 100) { pmove(ps, cmd({ forward: 127, buttons: 16 }), { world, entities: [], skipId: -1, events: [], skipFlags: 0, physics }); t1++; }
+    while (Math.hypot(ps.velocity[0], ps.velocity[1]) > 20 && t2 < 100) { pmove(ps, cmd({}), { world, entities: [], skipId: -1, events: [], skipFlags: 0, physics }); t2++; }
+    return { t1, t2 };
+  };
+  const v = measure('vq3'), a = measure('apex');
+  assert.ok(a.t1 <= v.t1 * 0.6, `apex reaches 300 ups in ${a.t1} ticks (vq3 ${v.t1})`);
+  assert.ok(a.t2 <= v.t2 * 0.7, `apex stops in ${a.t2} ticks (vq3 ${v.t2})`);
+  assert.ok(a.t1 <= 3 && a.t2 <= 5, `crisp: full speed in ${a.t1} ticks, stopped in ${a.t2}`);
+  // walking unless Shift (SPRINT) is held
+  const ps = standing(world);
+  for (let i = 0; i < 30; i++) pmove(ps, cmd({ forward: 127 }), { world, entities: [], skipId: -1, events: [], skipFlags: 0, physics: 'apex' });
+  const walk = Math.hypot(ps.velocity[0], ps.velocity[1]);
+  assert.ok(walk > 200 && walk < 240, `walk speed ${walk}`);
+});
+
+test('apex: a jump tapped just before landing fires on touchdown (input buffer)', async () => {
+  const { pmove } = await import('../shared/pmove.js');
+  const world = flatWorld(); const ctx = () => ({ world, entities: [], skipId: -1, events: [], skipFlags: 0, physics: 'apex' });
+  const ps = standing(world);
+  pmove(ps, cmd({ buttons: 2 }), ctx()); assert.ok(!ps.groundEntity, 'jumped');
+  let t = 0; while (t < 200) { const c = ps.velocity[2] < 0 && ps.origin[2] < 24 + 20 ? cmd({ buttons: 2 }) : cmd(); const was = ps.groundEntity; pmove(ps, c, ctx()); t++; if (c.buttons) { pmove(ps, cmd(), ctx()); break; } if (was) break; }
+  // the tap (one tick, released before touchdown) ...
+  let jumped = false;
+  for (let i = 0; i < 15 && !jumped; i++) { pmove(ps, cmd(), ctx()); if (ps.velocity[2] > 200) jumped = true; }
+  assert.ok(jumped, 'buffered jump fired on landing');
 });

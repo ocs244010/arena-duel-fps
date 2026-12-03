@@ -123,7 +123,7 @@ export class Bot {
       forward = Math.round(127 * f / m); right = Math.round(127 * r / m);
     }
     if (nav.strafeJump && !engaged) { forward = 127; right = 127 * this.sjSide; }
-    let buttons = 0;
+    let buttons = BUTTONS.SPRINT; // bots always run
     if (wantFire) { buttons |= BUTTONS.ATTACK; this.stats.fireTicks++; }
     if (wantJump && !this.jumpHeld && p.ps.groundEntity) { buttons |= BUTTONS.JUMP; this.jumpHeld = true; this.lastJumpAt = now; } else this.jumpHeld = false;
     this.queue({ forward, right, up: 0, buttons, angles: [this.pitch, this.yaw, 0], weapon });

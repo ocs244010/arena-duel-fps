@@ -22,7 +22,7 @@ export class Game {
     this.zoneStart = royaleZoneStart(map);
     this.mode = opts.mode || 'duel';
     this.rules = { ...MATCH[this.mode], ...(opts.rules || {}) };
-    if (!PHYSICS.includes(this.rules.physics)) this.rules.physics = 'vq3'; // movement rule set, read by pmove through the ctx
+    if (!PHYSICS.includes(this.rules.physics)) this.rules.physics = 'apex'; // movement rule set, read by pmove through the ctx
     if (!LOADOUTS[this.rules.loadout]) this.rules.loadout = 'all'; // weapon rule: which weapons everyone spawns with
     this.seed = opts.seed ?? 1337;
     this.rng = makeRng(this.seed);
@@ -480,6 +480,7 @@ export class Game {
     if (this.mode === 'arena' && this.match.roundState !== 'live') return;
     let knockback = damage;
     if (knockback > PM.maxKnockback) knockback = PM.maxKnockback;
+    if (mod !== WEAPONS.ROCKET) knockback = 0; // bullets and the knife do not push (Valorant-style); only rocket blasts do
     if (mod === 'fall' || mod === 'lava' || mod === 'zone' || target.noKnockback) knockback = 0; // noKnockback: Q3 FL_NO_KNOCKBACK (tests)
     if (knockback && dir) {
       const d = normalize(dir);
@@ -769,7 +770,7 @@ export class Game {
     for (const p of this.players.values()) {
       const sp = {
         id: p.id, n: p.name, o: p.ps.origin, v: p.ps.velocity, a: [p.ps.viewangles[0], p.ps.viewangles[1]], h: p.health, ar: p.armor, w: p.weapon, pw: p.pendingWeapon,
-        ws: p.weaponState, wt: p.weaponTime, d: p.dead ? 1 : 0, f: p.frags, dt: p.deaths, pf: p.ps.pmFlags, pt: p.ps.pmTime, g: p.ps.groundEntity ? 1 : 0,
+        ws: p.weaponState, wt: p.weaponTime, d: p.dead ? 1 : 0, f: p.frags, dt: p.deaths, pf: p.ps.pmFlags, pt: p.ps.pmTime, jb: p.ps.jumpBuf || 0, g: p.ps.groundEntity ? 1 : 0,
         vh: p.ps.viewHeight, wp: p.weapons, am: p.ammo, ack: p.lastCmdSeq, ah: p.attackHeld ? 1 : 0, bot: p.isBot ? 1 : 0, ping: p.ping, ts: p.teleportSeq || 0,
         dd: p.damageDealt, hits: p.hits, shots: p.shots, jt: p.ps.jumpPadTime, jp: p.ps.padIndex ?? -1, hd: p.healthDecayAt, dth: p.deathTime, st: p.spawnTime, sy: p.spawnAngles[1],
       };
@@ -793,7 +794,7 @@ export class Game {
       p.name = sp.n; p.skin = sp.sk || null; p.color = sp.col ?? null;
       p.ps.origin = copy(sp.o); p.ps.velocity = copy(sp.v); p.ps.viewangles = [sp.a[0], sp.a[1], 0];
       p.health = sp.h; p.armor = sp.ar; p.weapon = sp.w; p.pendingWeapon = sp.pw; p.weaponState = sp.ws; p.weaponTime = sp.wt;
-      p.dead = !!sp.d; p.frags = sp.f; p.deaths = sp.dt; p.ps.pmFlags = sp.pf; p.ps.pmTime = sp.pt; p.ps.groundEntity = !!sp.g; p.ps.viewHeight = sp.vh;
+      p.dead = !!sp.d; p.frags = sp.f; p.deaths = sp.dt; p.ps.pmFlags = sp.pf; p.ps.pmTime = sp.pt; p.ps.jumpBuf = sp.jb || 0; p.ps.groundEntity = !!sp.g; p.ps.viewHeight = sp.vh;
       p.weapons = sp.wp; p.ammo = { ...sp.am }; p.lastCmdSeq = sp.ack; p.attackHeld = !!sp.ah; p.isBot = !!sp.bot; p.ping = sp.ping; p.teleportSeq = sp.ts;
       p.damageDealt = sp.dd; p.hits = sp.hits; p.shots = sp.shots; p.ps.jumpPadTime = sp.jt; p.healthDecayAt = sp.hd; p.deathTime = sp.dth;
       p.spawnTime = sp.st; p.spawnAngles = [0, sp.sy, 0]; p.ps.padIndex = sp.jp ?? -1;
