@@ -13,7 +13,7 @@ import { isTouchDevice, setupTouchControls } from './touch.js';
 import { Hud } from './hud.js';
 import { Renderer } from './render/renderer.js';
 import { SKIN_PALETTE } from './render/playermodel.js';
-import { openPaintEditor, loadPaint, renderPreview } from './skinpaint.js';
+import { openPaintEditor, loadPaint, renderPreview, loadGallery, saveToGallery, deleteFromGallery, usePaint, readPaintFile } from './skinpaint.js';
 import { AudioEngine } from './audio/audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -91,6 +91,83 @@ $('btn-paint').onclick = () => openPaintEditor({ skin: settings.skin, skinName: 
   refreshIdentity();
   if (saved && cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
 } });
+// saved drawings: 名前をつけて保存 keeps the drawing in use under a name, 読み込み lists them to put one back on
+const galMsg = (t) => { $('paint-note').textContent = t; };
+const galNext = () => { const g = loadGallery(settings.skin); let i = g.length + 1; while (g.some((e) => e.n === '絵' + i)) i++; return '絵' + i; };
+$('btn-gal-save').onclick = () => {
+  if (!loadPaint(settings.skin)) { galMsg('まだ絵が描かれていません。先に「キャラに絵を描く」で描いてください'); return; }
+  $('gal-save').classList.remove('hidden'); $('gal-name').value = galNext(); $('gal-name').focus(); $('gal-name').select();
+};
+$('gal-save-x').onclick = () => $('gal-save').classList.add('hidden');
+$('gal-ok').onclick = () => {
+  const name = ($('gal-name').value || '').trim().slice(0, 20) || galNext();
+  saveToGallery(settings.skin, PLAYER_COLORS[settings.color].hex, name, (err, over) => {
+    if (err) { galMsg(err); return; }
+    $('gal-save').classList.add('hidden'); galMsg(over ? `「${name}」を上書き保存しました` : `「${name}」として保存しました`);
+    if (!$('gal-load').classList.contains('hidden')) galList();
+  });
+};
+$('gal-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('gal-ok').onclick(); } };
+function galList() {
+  const g = loadGallery(settings.skin), box = $('gal-list'); box.innerHTML = '';
+  if (!g.length) { const d = document.createElement('div'); d.className = 'gal-empty'; d.textContent = 'まだありません。「名前をつけて保存」で保存した絵がここに並びます'; box.appendChild(d); return; }
+  for (const e of g) {
+    const it = document.createElement('div'); it.className = 'gal-item';
+    const im = document.createElement('img'); im.alt = ''; if (e.th) im.src = e.th;
+    const n = document.createElement('span'); n.className = 'gal-n'; n.textContent = e.n; n.title = e.n;
+    const row = document.createElement('div'); row.className = 'row';
+    const use = document.createElement('button'); use.textContent = '使う';
+    use.onclick = () => {
+      if (!usePaint(settings.skin, e.d)) { galMsg('読み込めませんでした（ブラウザの保存領域が使えません）'); return; }
+      refreshIdentity(); galMsg(`「${e.n}」をキャラに付けました`);
+      if (cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
+    };
+    const del = document.createElement('button'); del.textContent = '削除';
+    del.onclick = () => {
+      if (!del.classList.contains('arm')) { del.classList.add('arm'); del.textContent = '本当に？'; setTimeout(() => { if (del.isConnected) { del.classList.remove('arm'); del.textContent = '削除'; } }, 3000); return; }
+      deleteFromGallery(settings.skin, e.n); galList(); galMsg(`「${e.n}」を削除しました`);
+    };
+    const ex = document.createElement('button'); ex.textContent = '書き出す'; ex.title = '別のパソコンで使うためのファイルにする'; ex.onclick = () => exportPaint(e.n, e.d);
+    const row2 = document.createElement('div'); row2.className = 'row'; row2.append(ex);
+    row.append(use, del); it.append(im, n, row, row2); box.appendChild(it);
+  }
+}
+$('btn-gal-list').onclick = () => { $('gal-save').classList.add('hidden'); const p = $('gal-load'); p.classList.toggle('hidden'); if (!p.classList.contains('hidden')) galList(); };
+// 読み込み: a drawing file written by 書き出す (e.g. on another PC) goes onto the character and into this PC's list
+$('btn-gal-load').onclick = () => { $('gal-file').value = ''; $('gal-file').click(); };
+$('gal-file').onchange = (ev) => {
+  const f = ev.target.files && ev.target.files[0]; if (!f) return;
+  readPaintFile(f, (err, url) => {
+    if (err) { galMsg(err); return; }
+    if (!usePaint(settings.skin, url)) { galMsg('読み込めませんでした（ブラウザの保存領域が使えません）'); return; }
+    refreshIdentity();
+    if (cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
+    let name = f.name.replace(/\.[^.]+$/, '').slice(0, 20) || galNext();
+    const g = loadGallery(settings.skin);
+    if (g.some((e) => e.n === name && e.d !== url)) { let i = 2; while (g.some((e) => e.n === `${name}(${i})`)) i++; name = `${name}(${i})`; }
+    saveToGallery(settings.skin, PLAYER_COLORS[settings.color].hex, name, (e2) => {
+      galMsg(e2 ? `「${name}」をキャラに付けました（一覧への保存はできませんでした: ${e2}）` : `「${name}」を読み込んでキャラに付けました（このパソコンの「保存した絵」にも入りました）`);
+      if (!$('gal-load').classList.contains('hidden')) galList();
+    }, url);
+  });
+};
+// 書き出す: the drawing as a .png file to carry to another PC (artifact viewer: the downloads capability; elsewhere a plain link)
+function dataUrlBlob(u) { const [h, b64] = u.split(','); const mime = (h.match(/data:([^;]+)/) || [])[1] || 'image/png'; const bin = atob(b64); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return new Blob([a], { type: mime }); }
+async function exportPaint(name, url) {
+  const blob = dataUrlBlob(url), ext = blob.type === 'image/webp' ? 'webp' : 'png', filename = `${name}.${ext}`;
+  if (window.claude && typeof window.claude.use === 'function') {
+    const dl = await window.claude.use('downloads').catch(() => null);
+    if (dl) {
+      try { await dl.save({ filename, data: blob }); galMsg(`「${filename}」を書き出しました。別のパソコンでは「読み込み」でこのファイルを選んでください`); }
+      catch (e) { galMsg(e && e.code === 'declined' ? '書き出しをやめました' : '書き出せませんでした'); }
+      return;
+    }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  galMsg(`「${filename}」を書き出しました。別のパソコンでは「読み込み」でこのファイルを選んでください`);
+}
+$('gal-load-x').onclick = () => $('gal-load').classList.add('hidden');
 // Menu preview: a small 2D figure of the character (the plain body: the same silhouette as the 3D model).
 function drawSkinPreview(canvas, skin, colorHex) {
   const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, pal = SKIN_PALETTE[skin] || SKIN_PALETTE.plain;

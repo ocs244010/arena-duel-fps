@@ -13,6 +13,48 @@ import { PAINT_MAX_CHARS } from '../shared/protocol.js';
 const KEY = (skin) => 'arena-paint-' + skin;
 export function loadPaint(skin) { try { const d = localStorage.getItem(KEY(skin)); return d ? { s: skin, d } : null; } catch { return null; } }
 function storePaint(skin, d) { try { if (d) localStorage.setItem(KEY(skin), d); else localStorage.removeItem(KEY(skin)); return true; } catch { return false; } }
+// Saved drawings ("保存した絵"): any number of named drawings kept beside the one in use, each with a small 3D thumbnail,
+// so a new drawing never throws an old one away. [{ n: name, d: data URL, th: thumbnail data URL, t: time }], newest first.
+const GKEY = (skin) => 'arena-paint-gallery-' + skin;
+export const GALLERY_MAX = 30;
+export function loadGallery(skin) { try { const a = JSON.parse(localStorage.getItem(GKEY(skin)) || '[]'); return Array.isArray(a) ? a.filter((e) => e && typeof e.n === 'string' && typeof e.d === 'string') : []; } catch { return []; } }
+function storeGallery(skin, a) { try { localStorage.setItem(GKEY(skin), JSON.stringify(a)); return true; } catch { return false; } }
+// put a drawing on the character (the one sent to the others); '' clears it
+export function usePaint(skin, d) { return storePaint(skin, d || ''); }
+// save the drawing in use under a name (overwrites the same name); calls back with an error text or null
+export function saveToGallery(skin, color, name, cb, data) {
+  const cur = data ? { d: data } : loadPaint(skin);
+  if (!cur) return cb('まだ絵が描かれていません。先に「キャラに絵を描く」で描いてください');
+  const g = loadGallery(skin), over = g.some((e) => e.n === name);
+  if (!over && g.length >= GALLERY_MAX) return cb(`保存できるのは${GALLERY_MAX}枚までです。読み込みの一覧から、いらない絵を削除してください`);
+  const th = document.createElement('canvas'); th.width = 48; th.height = 64;
+  const put = (thumb) => {
+    const list = loadGallery(skin).filter((e) => e.n !== name); list.unshift({ n: name, d: cur.d, th: thumb, t: Date.now() });
+    cb(storeGallery(skin, list) ? null : '保存できませんでした（ブラウザの保存領域がいっぱいです）。いらない絵を削除してください', over);
+  };
+  if (!renderPreview(th, skin, color, { data: cur.d, done: () => put(th.toDataURL('image/png')) })) put('');
+}
+// a drawing file (a PNG written by 書き出す, possibly from another PC) -> a paint data URL; cb(err, url)
+export function readPaintFile(file, cb) {
+  if (!file || !/^image\/(png|webp|jpeg)$/.test(file.type)) return cb('絵のファイル（.png）を選んでください');
+  const fr = new FileReader();
+  fr.onerror = () => cb('ファイルを読めませんでした');
+  fr.onload = () => {
+    const im = new Image();
+    im.onerror = () => cb('絵のファイルとして読めませんでした');
+    im.onload = () => {
+      const c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d');
+      x.drawImage(im, 0, 0, S, S);
+      let url = c.toDataURL('image/png');
+      for (const q of [0.95, 0.85, 0.7]) { if (url.length <= PAINT_MAX_CHARS) break; url = c.toDataURL('image/webp', q); if (!url.startsWith('data:image/webp')) break; }
+      if (url.length > PAINT_MAX_CHARS) return cb('絵が細かすぎて読み込めません');
+      cb(null, url);
+    };
+    im.src = fr.result;
+  };
+  fr.readAsDataURL(file);
+}
+export function deleteFromGallery(skin, name) { return storeGallery(skin, loadGallery(skin).filter((e) => e.n !== name)); }
 
 const PALETTE = ['#111111', '#ffffff', '#7a7a7a', '#d02a2a', '#ff7a1a', '#ffd23a', '#3fbf3f', '#1f7a3a', '#2fd0d0', '#2f6fff', '#1f2f8a', '#8a3fd0', '#ff5ac8', '#8a5a2f', '#e8c49a', '#5a6a3a'];
 const S = PAINT_SIZE;
@@ -243,8 +285,9 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
 // A small WebGL renderer of its own (kept between calls), rendered and copied right away; returns false when WebGL is
 // unavailable so the caller keeps its flat drawing.
 let previewRenderer = null, previewTicket = 0;
-export function renderPreview(canvas, skin, color) {
-  const ticket = ++previewTicket;
+export function renderPreview(canvas, skin, color, opts = {}) {
+  // opts.data: draw this drawing instead of the one in use (gallery thumbnails); opts.done: called once drawn
+  const thumb = opts.data !== undefined, ticket = thumb ? 0 : ++previewTicket;
   try {
     if (!previewRenderer) {
       previewRenderer = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), antialias: true, alpha: true });
@@ -252,7 +295,7 @@ export function renderPreview(canvas, skin, color) {
     }
   } catch { return false; }
   const draw = (img) => {
-    if (ticket !== previewTicket) return;
+    if (!thumb && ticket !== previewTicket) return;
     const W = canvas.width, H = canvas.height, k = 3, r = previewRenderer;
     r.setPixelRatio(1); r.setSize(W * k, H * k, false);
     const scene = new THREE.Scene();
@@ -271,11 +314,12 @@ export function renderPreview(canvas, skin, color) {
     r.render(scene, camera);
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(W / 2, H - 8, 26, 6, 0, 0, Math.PI * 2); ctx.fill(); // blob shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(W / 2, H - H / 16, W * 0.27, H * 0.047, 0, 0, Math.PI * 2); ctx.fill(); // blob shadow
     ctx.drawImage(r.domElement, 0, 0, W, H);
     model.setPaintTexture(null, null); if (tex) tex.dispose(); model.dispose(); r.renderLists.dispose();
+    if (opts.done) opts.done();
   };
-  const saved = loadPaint(skin);
+  const saved = thumb ? (opts.data ? { d: opts.data } : null) : loadPaint(skin);
   if (saved) { const im = new Image(); im.onload = () => draw(im); im.onerror = () => draw(null); im.src = saved.d; }
   else draw(null);
   return true;
