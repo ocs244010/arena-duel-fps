@@ -685,7 +685,12 @@ export class AudioEngine {
 
   // ---------- UI (non-spatial, always at full level) ----------
   // CPMA-style hit tones: four tiers by damage dealt, pitch rises with damage.
-  hitTone(damage) {
+  hitTone(damage, head) {
+    if (head) { // headshot: a bright two-note ding
+      const v = this.voice('ui', null, { gain: T.hitTone }); const t = this.now();
+      this.osc(v, 'sine', 1760, t, t + 0.09, { peak: 0.7, attack: 0.001 }); this.osc(v, 'sine', 2637, t + 0.03, t + 0.14, { peak: 0.45, attack: 0.001 });
+      return v;
+    }
     { const v = this.sfx('hit', 'ui', null, true, { gain: 0.9 }); if (v) return v; }
     const tier = damage >= 75 ? 3 : damage >= 50 ? 2 : damage >= 25 ? 1 : 0;
     const v = this.voice('ui', null, { gain: T.hitTone }); const t = this.now(); const f = [620, 800, 1000, 1300][tier];
@@ -920,7 +925,7 @@ export class AudioEngine {
   queueHit(e) {
     const t = this.now(); this.flushDamage(t - COALESCE_WINDOW);
     const q = this.pendingHits.get(e.id);
-    if (q) q.damage += e.damage || 0; else this.pendingHits.set(e.id, { damage: e.damage || 0, t });
+    if (q) { q.damage += e.damage || 0; q.head = q.head || !!e.head; } else this.pendingHits.set(e.id, { damage: e.damage || 0, t, head: !!e.head });
   }
   queuePain(e, origin, local) {
     const t = this.now(); this.flushDamage(t - COALESCE_WINDOW);
@@ -930,7 +935,7 @@ export class AudioEngine {
   }
   // Voice and drop every queued entry created at or before `before` (Infinity = everything).
   flushDamage(before = Infinity) {
-    for (const [id, q] of this.pendingHits) if (q.t <= before) { this.pendingHits.delete(id); this.hitTone(q.damage); }
+    for (const [id, q] of this.pendingHits) if (q.t <= before) { this.pendingHits.delete(id); this.hitTone(q.damage, q.head); }
     for (const [id, q] of this.pendingPain) if (q.t <= before) {
       this.pendingPain.delete(id);
       const t = this.now(), d = this.painDebounce.get(id);

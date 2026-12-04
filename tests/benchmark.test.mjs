@@ -130,9 +130,9 @@ test('knockback control loss: pm_time = 2*damage clamped to 50..200 ms, then fri
 // ---------------- Weapons ----------------
 test('weapon table matches the AK/Handgun/SR/Knife loadout', () => {
   const W = WEAPON_DEFS;
-  assert.equal(W[WEAPONS.MACHINEGUN].damage, 14); assert.equal(W[WEAPONS.MACHINEGUN].refire, 95); assert.equal(W[WEAPONS.MACHINEGUN].spread, 160);
-  assert.equal(W[WEAPONS.SHOTGUN].damage, 20); assert.equal(W[WEAPONS.SHOTGUN].refire, 190); assert.equal(W[WEAPONS.SHOTGUN].spread, 90);
-  assert.equal(W[WEAPONS.RAIL].damage, 100); assert.equal(W[WEAPONS.RAIL].refire, 1350); assert.ok(W[WEAPONS.RAIL].hitscan);
+  assert.equal(W[WEAPONS.MACHINEGUN].damage, 10); assert.equal(W[WEAPONS.MACHINEGUN].headDamage, 18); assert.equal(W[WEAPONS.MACHINEGUN].refire, 95); assert.equal(W[WEAPONS.MACHINEGUN].spread, 160);
+  assert.equal(W[WEAPONS.SHOTGUN].damage, 8); assert.equal(W[WEAPONS.SHOTGUN].headDamage, 20); assert.equal(W[WEAPONS.SHOTGUN].refire, 190); assert.equal(W[WEAPONS.SHOTGUN].spread, 90);
+  assert.equal(W[WEAPONS.RAIL].damage, 80); assert.ok(W[WEAPONS.RAIL].headKill); assert.equal(W[WEAPONS.RAIL].reload, 3000); assert.equal(W[WEAPONS.RAIL].refire, 250); assert.equal(W[WEAPONS.RAIL].mag, 1); assert.ok(W[WEAPONS.RAIL].hitscan);
   assert.equal(W[WEAPONS.GAUNTLET].damage, 50); assert.equal(W[WEAPONS.GAUNTLET].refire, 400); assert.ok(W[WEAPONS.GAUNTLET].melee);
   assert.equal(SELF_DAMAGE_SCALE, 0.5); assert.equal(ARMOR_PROTECTION, 0.66); assert.equal(ARMOR.max, 200);
   assert.equal(WEAPON_DROP_TIME, 200); assert.equal(WEAPON_RAISE_TIME, 250);
@@ -147,8 +147,8 @@ function playingGame(items = []) {
 }
 function giveAll(p) { for (const w of [2, 3, 5, 6, 7, 8]) { p.weapons |= 1 << w; p.ammo[w] = 200; } }
 
-test('refire rates measured live: AK ~10.5/s, handgun ~5.3/s, rail 1/1.35s', () => {
-  for (const [w, perSec, tol] of [[WEAPONS.MACHINEGUN, 1000 / 95, 1], [WEAPONS.SHOTGUN, 1000 / 190, 0.6], [WEAPONS.RAIL, 1000 / 1350, 0.3]]) {
+test('refire rates measured live: AK ~10.5/s, handgun ~5.3/s, SR 4/s without the magazine', () => {
+  for (const [w, perSec, tol] of [[WEAPONS.MACHINEGUN, 1000 / 95, 1], [WEAPONS.SHOTGUN, 1000 / 190, 0.6], [WEAPONS.RAIL, 1000 / 250, 0.4]]) {
     const { g, a } = playingGame();
     giveAll(a); a.weapon = w; a.ps.viewangles = [0, 90, 0]; a.clip = { [w]: 1000 }; // a bottomless magazine: refire only
     // aim at the wall, fire held for 3 s
@@ -273,7 +273,15 @@ test('SR kills with any hit; knife: left 50, right-click heavy stab kills from b
   { const { g, a, b } = playingGame(); a.weapon = WEAPONS.RAIL; b.health = 150;
     a.ps.origin = [-200, 0, 24]; b.ps.origin = [0, 0, 24];
     stepGame(g, 1, { 1: cmd({ buttons: BUTTONS.ATTACK, angles: [0, 0, 0] }), 2: cmd({ angles: [0, 0, 0] }) });
-    assert.ok(b.dead, 'SR one-shot'); }
+    assert.ok(b.dead, 'SR headshot (eye level) kills'); }
+  // body / head damage per gun: aim at the chest (pitch down a little) or the head (eye level of a standing target)
+  const shot = (w, pitch, extra = 0) => { const { g, a, b } = playingGame(); a.weapon = w; a.ps.origin = [-200, 0, 24]; b.ps.origin = [0, 0, 24];
+    const ev = stepGame(g, 1, { 1: cmd({ buttons: BUTTONS.ATTACK | extra, angles: [pitch, 0, 0] }), 2: cmd({ angles: [0, 0, 0] }) });
+    const h = ev.find((e) => e.type === EV.HIT && e.id === 1); return h ? [h.damage, h.head] : null; };
+  assert.deepEqual(shot(WEAPONS.RAIL, 6, BUTTONS.ZOOM), [80, 0], 'SR body 80');
+  const ak = [shot(WEAPONS.MACHINEGUN, 6), shot(WEAPONS.MACHINEGUN, 0)].filter(Boolean);
+  assert.ok(ak.some(([d, h]) => d === 10 && !h) || ak.some(([d, h]) => d === 18 && h), `AK hits ${JSON.stringify(ak)}`);
+  assert.deepEqual(shot(WEAPONS.RAIL, 0, BUTTONS.ZOOM), [100, 1], 'SR head kill (scoped: dead straight)');
   const stab = (buttons, victimYaw) => {
     const { g, a, b } = playingGame(); a.weapon = WEAPONS.GAUNTLET; a.fireLatch = false;
     stepGame(g, 1, { 1: cmd({ angles: [0, 0, 0] }), 2: cmd({ angles: [0, victimYaw, 0] }) }); // the victim turns first
@@ -285,4 +293,32 @@ test('SR kills with any hit; knife: left 50, right-click heavy stab kills from b
   assert.equal(stab(BUTTONS.ATTACK, 180).health, 50, 'left click from the front: 50');
   assert.ok(stab(BUTTONS.ZOOM, 0).dead, 'heavy stab in the back kills');
   assert.equal(stab(BUTTONS.ZOOM, 180).health, 50, 'heavy stab from the front: 50');
+});
+
+test('SR: one round per magazine, reloaded automatically after every shot (3 s reload)', () => {
+  const { g, a } = playingGame(); a.weapon = WEAPONS.RAIL; a.ps.viewangles = [0, 90, 0];
+  assert.equal(a.clip[WEAPONS.RAIL], 1);
+  stepGame(g, 1, { 1: cmd({ buttons: BUTTONS.ATTACK, angles: [0, 90, 0] }) });
+  assert.equal(a.clip[WEAPONS.RAIL], 0);
+  stepGame(g, ticks(300), { 1: cmd({ angles: [0, 90, 0] }) });
+  assert.equal(a.weaponState, 'reloading', 'reloads without pulling the trigger');
+  const ev = stepGame(g, ticks(6000), { 1: cmd({ buttons: BUTTONS.ATTACK, angles: [0, 90, 0] }) });
+  const n = ev.filter((e) => e.type === EV.FIRE && e.id === 1).length;
+  assert.ok(n >= 1 && n <= 2, `SR shots in 6 s: ${n}`);
+});
+
+test('SR from the hip strays a little (about 85 % body hits at 1000 units), scoped it is dead straight', () => {
+  const N = 40, res = [];
+  for (const z of [0, 1]) {
+    const { g, a, b } = playingGame(); a.weapon = WEAPONS.RAIL; let hits = 0;
+    g.damage = (t, att) => { if (att === a) hits++; }; // count hits without killing the target
+    for (let i = 0; i < N; i++) {
+      a.ps.origin = [-1000, 0, 24]; b.ps.origin = [0, 0, 24]; b.health = 100; a.clip[WEAPONS.RAIL] = 1; a.weaponState = 'ready'; a.weaponTime = 0;
+      stepGame(g, 1, { 1: cmd({ buttons: BUTTONS.ATTACK | (z ? BUTTONS.ZOOM : 0), angles: [1.0, 0, 0] }), 2: cmd({ angles: [0, 0, 0] }) });
+      stepGame(g, 2, { 1: cmd({ angles: [1.0, 0, 0] }), 2: cmd({ angles: [0, 0, 0] }) });
+    }
+    res.push(hits);
+  }
+  assert.equal(res[1], N, 'scoped: every shot hits');
+  assert.ok(res[0] >= N * 0.65 && res[0] <= N * 0.97, `hip: ${res[0]}/${N} hits`);
 });

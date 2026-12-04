@@ -8,7 +8,7 @@
 // countdown is held until every client answered LOADED (or 30 s pass).
 import { Game, MAX_CMD_QUEUE as GAME_MAX_CMD_QUEUE } from './game.js';
 import { Bot } from './bot.js';
-import { TICK_MS, TICK_RATE, PLAYER_SKINS, PLAYER_COLORS, defaultMaxClients } from './constants.js';
+import { TICK_MS, TICK_RATE, PLAYER_SKINS, PLAYER_COLORS, LOADOUTS, PHYSICS, defaultMaxClients } from './constants.js';
 import { PROTOCOL_VERSION, MSG, compactSnapshot, validPaint } from './protocol.js';
 import { loadMap as defaultLoadMap } from './map.js';
 import { MAPS } from '../maps/index.js';
@@ -35,6 +35,42 @@ export class GameSession {
     this.inter = null;          // intermission: { autoAt } (votes and ready flags live on the clients)
     this.pendingLoads = new Set(); this.holdUntil = 0; this.changing = false;
     this.matches = 0;           // matches started by the session (map changes + rematches), for tests / logs
+    // lobby (rooms made with 部屋を作る): the match is held until the members are ready; the leader (the host) picks
+    // the stage / mode / rules meanwhile
+    this.lobby = !!this.opts.lobby;
+    if (this.lobby) this.game.setHold(true);
+  }
+  // release a held countdown (map loads) - never while the lobby is open
+  releaseHold() { if (!this.lobby) this.game.setHold(false); }
+  leaderId() {
+    const hs = this.humans();
+    const local = hs.find((c) => c.local);
+    return local ? local.id : (hs.length ? Math.min(...hs.map((c) => c.id)) : null);
+  }
+  lobbyMsg() {
+    const leader = this.leaderId();
+    return { t: MSG.LOBBY, open: this.lobby, leader, players: this.humans().map((c) => ({ id: c.id, name: c.name, ready: c.id === leader || !!c.ready })), map: this.map.name, mode: this.opts.mode, rules: { loadout: this.game.rules.loadout, physics: this.game.rules.physics } };
+  }
+  broadcastLobby() { if (!this.opts.lobby) return; const m = this.lobbyMsg(); for (const c of this.clients.values()) if (c.joined || c.spectator) this.send(c, m); }
+  // every member but the leader ready, and at least two players: start the match
+  checkLobbyStart() {
+    if (!this.lobby || this.changing) return;
+    const hs = this.humans(), leader = this.leaderId();
+    if (hs.length < 2 || !hs.every((c) => c.id === leader || c.ready)) return;
+    this.lobby = false;
+    for (const c of this.clients.values()) c.ready = false;
+    this.matches++;
+    this.game.resetMatch(); this.game.setHold(this.pendingLoads.size > 0);
+    this.log('lobby: everyone ready, match starts');
+    this.broadcastLobby();
+  }
+  // back to the lobby (the 「ロビーに戻る」 button after a match): hold the game and clear the ready flags
+  backToLobby() {
+    if (!this.opts.lobby) return;
+    this.lobby = true; this.inter = null;
+    for (const c of this.clients.values()) { c.ready = false; c.vote = null; }
+    this.game.resetMatch(); this.game.setHold(true);
+    this.broadcastVotes(); this.broadcastLobby();
   }
   log(...m) { this.opts.log(...m); }
   // A map must have at least as many spawn points as players sharing it at once, or match-start spawning (every
@@ -58,12 +94,13 @@ export class GameSession {
     this.clients.delete(c.id);
     if (c.joined) this.game.removePlayer(c.id);
     this.pendingLoads.delete(c.id);
-    if (this.pendingLoads.size === 0 && this.game.match.hold) this.game.setHold(false);
+    if (this.pendingLoads.size === 0 && this.game.match.hold) this.releaseHold();
     // Q3 tourney semantics: when no human is left, the match is over; reset so the next player gets a fresh warmup
     if (c.joined && ![...this.game.players.values()].some((p) => !p.isBot)) this.game.resetMatch();
     this.log(`client ${c.id} disconnected`);
     this.broadcastInfo();
     if (this.inter) { this.broadcastVotes(); this.checkAllReady(); }
+    if (c.joined) this.broadcastLobby();
   }
   send(c, obj) { try { c.link.send(obj); } catch {} }
 
@@ -88,6 +125,7 @@ export class GameSession {
           // the drawings sent with the first WELCOME may have gone to a client that was not listening yet (the guest's
           // handshake only waits for WELCOME): hand them over once more when its game client joins
           if (!c.paintsResent) { c.paintsResent = true; this.sendPaints(c); }
+          if (this.opts.lobby) this.send(c, this.lobbyMsg()); // the guest's game client may not have been listening for the first one
           return;
         }
         if (typeof msg.name !== 'string' && msg.name != null) return;
@@ -127,6 +165,7 @@ export class GameSession {
         }
         this.broadcastInfo();
         if (this.inter) this.broadcastVotes();
+        this.broadcastLobby();
         break;
       }
       case MSG.CMD: {
@@ -162,14 +201,18 @@ export class GameSession {
       // ---- intermission: next map / mode vote and ready toggle (only while a match has ended) ----
       case MSG.VOTE: {
         if (!c.joined || !this.inter) return;
-        const v = c.vote || { map: null, mode: null };
+        const v = c.vote || { map: null, mode: null, loadout: null, physics: null };
         if (msg.map != null) v.map = this.opts.maps.includes(msg.map) ? msg.map : null;
         if (msg.mode != null) v.mode = MODES.includes(msg.mode) ? msg.mode : null;
+        if (msg.loadout != null) v.loadout = Object.prototype.hasOwnProperty.call(LOADOUTS, msg.loadout) ? msg.loadout : null;
+        if (msg.physics != null) v.physics = PHYSICS.includes(msg.physics) ? msg.physics : null;
         c.vote = v;
         this.broadcastVotes();
         break;
       }
       case MSG.REMATCH: {
+        if (c.joined && this.lobby) { c.ready = msg.ready !== false; this.broadcastLobby(); this.checkLobbyStart(); return; }
+        if (c.joined && msg.lobby && this.inter) { if (c.id === this.leaderId()) this.backToLobby(); return; } // leader: back to the lobby
         if (!c.joined || !this.inter) return;
         c.ready = msg.ready !== false;
         this.broadcastVotes();
@@ -187,7 +230,8 @@ export class GameSession {
         if (!c.joined) return;
         if (msg.map != null && msg.map !== this.map.name) return; // a stale LOADED for the previous map does not count
         this.pendingLoads.delete(c.id);
-        if (this.pendingLoads.size === 0 && this.game.match.hold) { this.game.setHold(false); this.log('all clients loaded ' + this.map.name); }
+        if (this.opts.lobby) this.send(c, this.lobbyMsg());
+        if (this.pendingLoads.size === 0 && this.game.match.hold && !this.lobby) { this.game.setHold(false); this.log('all clients loaded ' + this.map.name); }
         break;
       }
     }
@@ -222,11 +266,12 @@ export class GameSession {
       const vs = voters.map((c) => c.vote[key]).filter((v) => v != null);
       return vs.length ? vs[0] : current; // unanimous or not, the first voter's pick is the answer
     };
-    return { map: pick('map', this.map.name), mode: pick('mode', this.opts.mode) };
+    const r = this.opts.rules || {};
+    return { map: pick('map', this.map.name), mode: pick('mode', this.opts.mode), loadout: pick('loadout', r.loadout || 'all'), physics: pick('physics', r.physics || this.game.rules.physics || 'apex') };
   }
   votesMsg() {
     const players = {};
-    for (const c of this.humans()) players[c.id] = { name: c.name, bot: false, map: c.vote ? c.vote.map : null, mode: c.vote ? c.vote.mode : null, ready: !!c.ready };
+    for (const c of this.humans()) players[c.id] = { name: c.name, bot: false, map: c.vote ? c.vote.map : null, mode: c.vote ? c.vote.mode : null, loadout: c.vote ? c.vote.loadout : null, physics: c.vote ? c.vote.physics : null, ready: !!c.ready };
     for (const [id, b] of this.bots) players[id] = { name: b.p.name, bot: true, map: null, mode: null, ready: true };
     return { t: MSG.VOTES, players, next: this.resolveVote(), left: this.inter ? Math.max(0, this.inter.autoAt - this.game.time) : 0, open: !!this.inter };
   }
@@ -239,11 +284,14 @@ export class GameSession {
   // Start the next match now: same map -> reset in place; new map or mode -> rebuild the game (async map load).
   startNext() {
     if (!this.inter || this.changing) return;
-    const { map, mode } = this.resolveVote();
+    const { map, mode, loadout, physics } = this.resolveVote();
     this.inter = null;
     for (const c of this.clients.values()) { c.vote = null; c.ready = false; }
     this.matches++;
-    if (map === this.map.name && mode === this.opts.mode) { this.game.resetMatch(); this.broadcastVotes(); return Promise.resolve(); }
+    // weapon rule / movement picked in the rematch screen: they become the room's rules from now on
+    const r = this.opts.rules || {}, rulesChanged = loadout !== (r.loadout || 'all') || physics !== (r.physics || this.game.rules.physics || 'apex');
+    if (rulesChanged) this.opts.rules = { ...r, loadout, physics };
+    if (map === this.map.name && mode === this.opts.mode && !rulesChanged) { this.game.resetMatch(); this.broadcastVotes(); return Promise.resolve(); }
     return this.changeMap(map, mode);
   }
   // The host changed the match rules in its menu (stage / mode / weapon rule / movement) while the room is open:
@@ -252,6 +300,7 @@ export class GameSession {
     if (this.changing) { this.queuedRules = { map, mode, rules }; return Promise.resolve(); } // a switch is loading: the latest change follows it
     if (rules && typeof rules === 'object') this.opts.rules = { ...this.opts.rules, ...rules };
     this.inter = null;
+    if (this.lobby) for (const c of this.clients.values()) c.ready = false; // the rules changed: members confirm again
     return this.changeMap(map || this.map.name, mode || this.opts.mode);
   }
   async changeMap(name, mode = this.opts.mode) {
@@ -276,11 +325,13 @@ export class GameSession {
     // hold the countdown until every client has rebuilt its game for this map
     this.pendingLoads = new Set(this.humans().map((c) => c.id));
     if (this.pendingLoads.size) { game.setHold(true); this.holdUntil = game.time + LOAD_TIMEOUT_MS; }
+    if (this.lobby) game.setHold(true);
     for (const c of this.clients.values()) { c.snapEvents = []; if (c.joined || c.spectator) this.send(c, { t: MSG.MAPCHANGE, map: map.name, mode: this.opts.mode, rules: game.rules, tick: game.tick, time: game.time }); }
     this.changing = false;
     this.log(`map changed to ${map.name} (${this.opts.mode})`);
     this.broadcastInfo();
     this.broadcastVotes();
+    this.broadcastLobby();
     if (this.queuedRules) { const q = this.queuedRules; this.queuedRules = null; await this.setRules(q); }
   }
 
@@ -322,7 +373,7 @@ export class GameSession {
     if (game.match.state === 'ended' && !wasEnded) this.onMatchEnd();
     else if (this.inter && game.match.state !== 'ended') { this.inter = null; this.broadcastVotes(); } // the game reset itself (no human left)
     if (this.inter && game.time >= this.inter.autoAt) this.startNext();
-    if (game.match.hold && game.time >= this.holdUntil) { this.pendingLoads.clear(); game.setHold(false); this.log('load timeout: countdown released'); }
+    if (game.match.hold && !this.lobby && game.time >= this.holdUntil) { this.pendingLoads.clear(); game.setHold(false); this.log('load timeout: countdown released'); }
   }
   tickStats() { const t = this.tickTimes; return { avg: t.reduce((a, b) => a + b, 0) / (t.length || 1), max: Math.max(0, ...t) }; }
 }

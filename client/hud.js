@@ -6,6 +6,8 @@ import { MAPS } from '../maps/index.js';
 
 const $ = (id) => document.getElementById(id);
 const MODE_TITLE = { duel: 'デュエル', arena: 'アリーナ', royale: 'バトルロイヤル' };
+const LOADOUT_TITLE = { all: '全部使える', ak: 'AKだけ', sr: 'SRだけ', handgun: 'ハンドガンだけ', knife: 'ナイフだけ' };
+const PHYSICS_TITLE = { apex: 'キビキビ', vq3: 'VQ3', cpm: 'CPM' };
 // display-only translations (the simulation keeps its own English ids / texts)
 const WARN_JA = { 'OVERTIME: sudden death': '延長戦：サドンデス', 'THE ZONE IS SHRINKING': '安全地帯が縮み始めました' };
 const ITEM_JA = { mega: 'メガヘルス', health25: '体力 +25', health50: '体力 +50', health5: '体力 +5', armorRed: 'レッドアーマー', armorYellow: 'イエローアーマー', armorShard: 'アーマー片', weaponRocket: 'ロケットランチャー', weaponRail: 'レールガン', weaponLightning: 'ライトニングガン', weaponShotgun: 'ショットガン', weaponPlasma: 'プラズマガン', ammoRockets: 'ロケット弾', ammoSlugs: 'スラッグ弾' };
@@ -51,7 +53,10 @@ export class Hud {
     for (const mp of MAPS) { const o = document.createElement('option'); o.value = mp.id; o.textContent = mp.title; $('es-map').appendChild(o); }
     $('es-map').onchange = (e) => this.onVote({ map: e.target.value });
     $('es-mode').onchange = (e) => this.onVote({ mode: e.target.value });
+    $('es-loadout').onchange = (e) => this.onVote({ loadout: e.target.value });
+    $('es-physics').onchange = (e) => this.onVote({ physics: e.target.value });
     $('es-rematch').onclick = () => this.setReady(!this.esReady);
+    $('es-lobby').onclick = () => this.onBackToLobby && this.onBackToLobby();
     $('es-leave').onclick = () => this.onLeave();
   }
   show() { this.el.classList.remove('hidden'); }
@@ -190,7 +195,7 @@ export class Hud {
   event(e, cg) {
     switch (e.type) {
       case EV.PICKUP: if (e.id === cg.localId) { this.pickup(ITEM_JA[e.itemType] || ITEMS[e.itemType].label); this.flash('pickup-flash', 1, 120); } break;
-      case EV.HIT: if (e.id === cg.localId) this.hit(e.damage); break;
+      case EV.HIT: if (e.id === cg.localId) this.hit(e.damage, e.head); break;
       case EV.PAIN: if (e.id === cg.localId) { this.damageFlash(e.damage); this.damageDir(e, cg); } break;
       case EV.DEATH: { const s = cg.latestSnap; const sp = (id) => (s && s.players.find((x) => x.id === id)) || null; const nm = (id) => { const p = sp(id); return p ? p.n : (cg.game.players.get(id)?.name || '不明'); };
         const mine = (id) => id === cg.localId;
@@ -252,6 +257,9 @@ export class Hud {
     const allowed = cg.maps || MAPS.map((m) => m.id);
     for (const o of $('es-map').options) o.disabled = !allowed.includes(o.value);
     $('es-map').value = e.map || this.mapName; $('es-mode').value = e.mode || cg.game.mode;
+    { const r = (cg.game && cg.game.rules) || {}; $('es-loadout').value = r.loadout || 'all'; $('es-physics').value = r.physics || 'apex'; }
+    // rooms with a lobby: the leader can take everyone back to it instead of voting a rematch
+    $('es-lobby').classList.toggle('hidden', !(cg.lobby && cg.lobby.leader === cg.localId));
     this.setReady(false, false);
     this.esVotes = cg.votes || null; this.esVotesAt = performance.now();
     this.renderVotes(cg);
@@ -276,11 +284,11 @@ export class Hud {
     const el = $('es-votes');
     if (!v || !v.players) { el.innerHTML = ''; $('es-auto').textContent = ''; return; }
     const rows = Object.entries(v.players).map(([id, p]) => {
-      const pick = p.bot ? 'どれでもよい' : (p.map || p.mode) ? `${p.map ? mapTitle(p.map) : '同じステージ'} · ${p.mode ? MODE_TITLE[p.mode] : '同じモード'}` : '未投票';
+      const pick = p.bot ? 'どれでもよい' : (p.map || p.mode || p.loadout || p.physics) ? [p.map ? mapTitle(p.map) : '同じステージ', p.mode ? MODE_TITLE[p.mode] : '同じモード', p.loadout ? '武器 ' + LOADOUT_TITLE[p.loadout] : null, p.physics ? '動き ' + PHYSICS_TITLE[p.physics] : null].filter(Boolean).join(' · ') : '未投票';
       return `<div class="v${p.ready ? ' ready' : ''}"><span class="n">${esc(p.name)}${+id === cg.localId ? '（あなた）' : p.bot ? '（ボット）' : ''}</span><span class="p">${esc(pick)}</span><span class="r">${p.ready ? '準備完了' : '準備中'}</span></div>`;
     }).join('');
     const next = v.next || {};
-    el.innerHTML = rows + `<div class="next">次の試合：${esc(mapTitle(next.map || this.mapName))} · ${esc(MODE_TITLE[next.mode] || next.mode || '')}${(next.map && next.map !== this.mapName) ? '（ステージ変更）' : ''}</div>`;
+    el.innerHTML = rows + `<div class="next">次の試合：${esc(mapTitle(next.map || this.mapName))} · ${esc(MODE_TITLE[next.mode] || next.mode || '')}${next.loadout ? ' · 武器 ' + esc(LOADOUT_TITLE[next.loadout] || next.loadout) : ''}${next.physics ? ' · 動き ' + esc(PHYSICS_TITLE[next.physics] || next.physics) : ''}${(next.map && next.map !== this.mapName) ? '（ステージ変更）' : ''}</div>`;
     this.updateEndCountdown(true);
   }
   updateEndCountdown(force = false) {
@@ -308,7 +316,7 @@ export class Hud {
     clearTimeout(this.medalTimer); this.medalTimer = setTimeout(() => el.classList.remove('show'), 2200);
   }
   center(text, ms, sub = '') { const el = $('center-msg'); el.innerHTML = esc(text) + (sub ? `<span class="sub">${esc(sub)}</span>` : ''); el.style.opacity = 1; clearTimeout(this.centerTimer); this.centerTimer = setTimeout(() => (el.style.opacity = 0), ms); }
-  hit(dmg) { const hm = $('hitmarker'); hm.classList.remove('show'); void hm.offsetWidth; hm.classList.add('show'); const ch = $('crosshair'); ch.classList.add('hit'); setTimeout(() => ch.classList.remove('hit'), 150); }
+  hit(dmg, head) { const hm = $('hitmarker'); hm.classList.remove('show'); hm.classList.toggle('head', !!head); void hm.offsetWidth; hm.classList.add('show'); const ch = $('crosshair'); ch.classList.add('hit'); setTimeout(() => ch.classList.remove('hit'), 150); }
   damageFlash(dmg) { this.flash('damage-flash', Math.min(1, 0.3 + dmg / 90), 100); }
   flash(id, opacity, ms) { const el = $(id); el.style.opacity = opacity; clearTimeout(this['ft_' + id]); this['ft_' + id] = setTimeout(() => (el.style.opacity = 0), ms); }
   // Damage direction arc: rotated so the arc sits toward the attacker relative to the current view yaw.

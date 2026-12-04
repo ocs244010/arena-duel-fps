@@ -54,8 +54,9 @@ on the same server; the bot leaves automatically when a second human joins.
   Shift / SPRINT is held; a jump tapped up to 150 ms before landing fires on touchdown; Source air
   strafing with the air wish speed capped at 30 and airaccelerate 12, so with D held and the view turned 90 degrees
   in half a second the flight turns 95 degrees instead of vq3's 25), *VQ3* (vanilla Quake 3 movement) or *CPM*
-  (Challenge ProMode air control). Guns have magazines (AK 30 / 2.2 s reload, Handgun 12 / 1.5 s, SR 5 / 3 s; R reloads, an empty magazine reloads on the
-  trigger, a weapon switch cancels it) with an infinite reserve. The SR kills with any hit; the knife slashes for 50 on left click, and a right-click heavy stab kills
+  (Challenge ProMode air control). Guns have magazines (AK 30 / 2.2 s reload, Handgun 12 / 1.5 s, SR 1 / 3 s; R reloads, an empty magazine reloads by itself (the
+  SR after every shot), a weapon switch cancels it) with an infinite reserve. Headshots (the top 9 units of the player box): AK 10 body / 18 head, Handgun 8 / 20, SR 80 body / a head hit
+  kills; the SR is dead straight through the scope and strays a little from the hip (hipSpread 150). the knife slashes for 50 on left click, and a right-click heavy stab kills
   from behind (50 from the front). Bullets and the knife cause no knockback (only rocket blasts push), and the
   character voices (jump / pain / death grunts) are off. The local view is blended between simulation ticks (`ClientGame.localView`), so
   movement looks smooth on 120 / 144 Hz displays instead of stepping at 60 Hz. A match
@@ -83,6 +84,10 @@ on the same server; the bot leaves automatically when a second human joins.
   Ruins (`prism`, sandstone pillars, low walls, two terraces with stairs). From ground level, the share of node pairs
   more than 300 units apart that can see each other dropped from 80 % / 26 % / 70 % (the old open boxes) to 18 % /
   15 % / 30 %, and no spawn sees the other side's spawns.
+  Warehouse (`quarry`, 倉庫) is the two-storey duel map: each side's store room (1F, spawn) under its upper deck (2F,
+  z 192), a balcony and a bridge across the middle on 2F with the atrium between them open to 1F, a long stair along
+  the outer wall and a stair in the atrium; a column on the bridge stops the decks from seeing each other. Each side
+  has a 1F spawn and a deck spawn, none of which sees an enemy spawn.
 - **Skin**: one plain white body (まっしろ: a smooth mannequin, no gear, no face) - a blank canvas for 「キャラに絵を描く」. The
   earlier armoured skins (sarge / visor / anarki) were removed.
 
@@ -148,11 +153,16 @@ playable thanks to lag compensation; see `docs/NETWORKING.md` for measurements.
 
 The browser can host the match itself over a WebRTC DataChannel. Finding each other uses a short room code:
 
-1. Host: open **Direct P2P**, click **HOST GAME**. A 5-letter room code appears (e.g. `XDQVH`) with **COPY CODE** /
-   **COPY LINK** buttons. Send either to your opponent. The menu stays open until they join.
-2. Guest: type the code in the ROOM CODE box and press **JOIN** (or just open the link, which joins automatically).
-3. Both arenas open with the countdown. The host runs the authoritative simulation (zero ping for the host, the
-   direct peer-to-peer round trip for the guest).
+1. Host: click 部屋を作る. A 5-letter room code appears (e.g. `XDQVH`) and the host goes straight into the room's
+   **lobby** (ロビー), which shows the code with an invite-link button.
+2. Guest: type the code and press 参加 (or open the link). The guest arrives in the same lobby.
+3. The lobby shows every member as a card with their own drawn character (3D, with their paint) and a ready flag. The
+   host is the leader and picks the stage / mode / weapon rule / movement right there; the others press 準備OK. When
+   every member but the leader is ready the match starts (a rule change clears the ready flags). After a match the
+   leader can take everyone back to the lobby (ロビーに戻る) instead of voting a rematch.
+4. If a guest's connection drops, it rejoins the same room code by itself (up to 8 tries, 2 s apart); the host's
+   room re-registers with the signalling server when that link drops, so the code keeps working.
+The host runs the authoritative simulation (zero ping for the host, the direct peer-to-peer round trip for the guest).
 
 The room lookup goes through the public PeerJS signaling server (free, no account, only used to exchange the
 connection descriptions); the game traffic itself flows directly between the two browsers. If that service is

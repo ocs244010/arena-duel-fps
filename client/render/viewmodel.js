@@ -22,9 +22,10 @@ const WEAPON_SCALE = { [WEAPONS.ROCKET]: 0.76, [WEAPONS.LIGHTNING]: 0.88, [WEAPO
 // Q3 cg_gun placement: the weapon sits low-right and close enough that its stock exits the frame at the bottom-right
 // corner, held by a forearm that also runs off-screen, so it never reads as a gun floating in mid-air.
 const REST = new THREE.Vector3(11.5, -12.5, -33);
-// hands: plain black tactical gloves on every skin (the skin's own suit texture read as beige toy blocks next to the guns)
-let gloveMat = null;
-const GLOVE = () => gloveMat || (gloveMat = new THREE.MeshStandardMaterial({ color: 0x1f2124, roughness: 0.78, metalness: 0.05 }));
+// aiming down the sights: the height of each gun's sight line (top of the front post / the rear notch, weapon-local z on
+// the barrel axis y = 0). While aiming the gun is moved so this line runs through the screen centre, i.e. the sights
+// sit on the crosshair (the SR has its own scope overlay and keeps the old placement)
+const SIGHT_Z = { [WEAPONS.MACHINEGUN]: 5.0, [WEAPONS.SHOTGUN]: 5.0 };
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _c = new THREE.Color();
 const KICK = { [WEAPONS.RAIL]: 2.6, [WEAPONS.ROCKET]: 2.0, [WEAPONS.SHOTGUN]: 1.3, [WEAPONS.PLASMA]: 0.5, [WEAPONS.MACHINEGUN]: 0.45, [WEAPONS.LIGHTNING]: 0.15, [WEAPONS.GAUNTLET]: -3.5 };
 const FLASH_MS = { [WEAPONS.LIGHTNING]: 70, [WEAPONS.RAIL]: 150, [WEAPONS.ROCKET]: 90, [WEAPONS.SHOTGUN]: 70, [WEAPONS.PLASMA]: 60, [WEAPONS.MACHINEGUN]: 55 };
@@ -85,38 +86,22 @@ export class ViewModel {
       const local = (p) => new THREE.Vector3(-p[1] * s, p[2] * s, -p[0] * s); // weapon-local -> holder
       const grips = GRIPS[w] || GRIPS[WEAPONS.MACHINEGUN];
       const M = this.armMats;
-      const mesh = (g, mat, pos, rot = [0, 0, 0]) => { const o = new THREE.Mesh(g, mat); o.position.copy(pos); o.rotation.set(rot[0], rot[1], rot[2]); arms.add(o); return o; };
-      // forearm: the skin's armour sleeve (stripe and all, like the Q3 model's arms) with a light-metal cuff at the
-      // wrist and a bevel plate along the outside
-      const forearm = (parent, from, to, r1, r2) => {
+      // arms: the character's own arms - thick white tubes with a rounded end and no fingers (the めっちゃカメレオン
+      // figure), the round end closed over the grip, running off-screen toward the lower corners
+      const tube = (parent, end, to, r) => {
         const dir = to.clone().normalize(), len = to.length();
-        const fore = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, len, 10), M.armor); fore.position.copy(from).addScaledVector(to, 0.5); fore.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); parent.add(fore);
-        const cuff = new THREE.Mesh(new THREE.CylinderGeometry(r1 + 0.5, r1 + 0.6, 2.2, 10), M.plate); cuff.position.copy(from).addScaledVector(to, 0.16); cuff.quaternion.copy(fore.quaternion); parent.add(cuff);
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(r1 * 1.5, len * 0.4, 1.0), M.plate); plate.position.copy(from).addScaledVector(to, 0.55).add(new THREE.Vector3(0, 0, r1 * 0.8)); plate.quaternion.copy(fore.quaternion); parent.add(plate);
+        const t = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 8, 16), M.suit);
+        t.position.copy(end).addScaledVector(dir, len / 2); t.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); parent.add(t);
+        return t;
       };
       const gripR = local(grips[0]);
-      if (w === WEAPONS.GAUNTLET) { // knife: a gloved fist closed round the handle, the forearm running off to the lower right
-        forearm(arms, gripR.clone().add(new THREE.Vector3(1.2, -1.5, 1.5)), new THREE.Vector3(9, -11, 13), 2.3, 2.7);
-        mesh(new THREE.BoxGeometry(3.2, 3.0, 3.4), GLOVE(), gripR.clone(), [KNIFE_TILT, 0, 0]); mesh(new THREE.BoxGeometry(2.8, 0.9, 1.4), M.plate, gripR.clone().add(new THREE.Vector3(0, 1.7, 0.4)), [KNIFE_TILT, 0, 0]);
-      }
+      if (w === WEAPONS.GAUNTLET) tube(arms, gripR.clone().add(new THREE.Vector3(0.6, -0.4, 0.6)), new THREE.Vector3(9, -11, 13).multiplyScalar(1.5), 2.7);
       else {
-        // right hand: a dark glove closed on the grip - palm on the near (+X) side, four fingers across the front,
-        // thumb hooked over the far side - with a light knuckle plate; the forearm leaves from the wrist to the corner
-        const gm = GLOVE();
-        mesh(new THREE.BoxGeometry(1.7, 4.2, 3.2), gm, gripR.clone().add(new THREE.Vector3(1.45, 0.1, 0.1)), [0.1, 0, -0.1]);
-        for (let i = 0; i < 4; i++) mesh(new THREE.BoxGeometry(3.6, 0.95, 1.1), gm, gripR.clone().add(new THREE.Vector3(0.35, 1.55 - i * 1.05, -1.55)), [0, 0, -0.08]);
-        mesh(new THREE.BoxGeometry(1.0, 1.0, 2.6), gm, gripR.clone().add(new THREE.Vector3(-1.2, 1.9, 0.2)), [0.3, 0, 0.4]);
-        mesh(new THREE.BoxGeometry(1.2, 2.6, 2.2), M.plate, gripR.clone().add(new THREE.Vector3(2.35, 0.6, 0.1)), [0.1, 0, -0.1]);
-        forearm(arms, gripR.clone().add(new THREE.Vector3(1.6, -1.4, 1.2)), new THREE.Vector3(9.5, -11, 12), 1.9, 2.4);
-        if (grips[1]) { // left hand cupped under the fore-end: palm below, fingers curling up the far side, thumb on the near side
+        tube(arms, gripR.clone().add(new THREE.Vector3(0.9, -0.2, 0.5)), new THREE.Vector3(9.5, -11, 12).multiplyScalar(1.5), 2.6);
+        if (grips[1]) { // left hand under the fore-end (a group, so the shotgun pump can carry it)
           const gl = local(grips[1]);
           const lhand = new THREE.Group(); lhand.position.copy(gl); arms.add(lhand); holder.userData.lhand = lhand;
-          const lm = (g, mat, p, rot = [0, 0, 0]) => { const o = new THREE.Mesh(g, mat); o.position.set(p[0], p[1], p[2]); o.rotation.set(rot[0], rot[1], rot[2]); lhand.add(o); };
-          lm(new THREE.BoxGeometry(4.4, 1.8, 3.8), gm, [0, -0.95, 0], [0.05, 0.2, 0.05]);
-          for (let i = 0; i < 4; i++) lm(new THREE.BoxGeometry(1.0, 3.0, 0.95), gm, [-2.45, 0.6, -1.45 + i * 0.97], [0, 0, -0.25]);
-          lm(new THREE.BoxGeometry(1.0, 2.4, 1.0), gm, [2.3, 0.3, 0.4], [0, 0, 0.35]);
-          lm(new THREE.BoxGeometry(2.4, 1.0, 2.2), M.plate, [0, -1.95, 0.2], [0.05, 0.2, 0.05]);
-          forearm(lhand, new THREE.Vector3(0.4, -1.6, 0.6), new THREE.Vector3(-3.5, -13, 7.5), 1.7, 2.2);
+          tube(lhand, new THREE.Vector3(0.2, -1.9, 0.3), new THREE.Vector3(-3.5, -13, 7.5).multiplyScalar(1.5), 2.4);
         }
       }
       holder.visible = false; this.rig.add(holder); this.meshes[w] = holder;
@@ -196,7 +181,10 @@ export class ViewModel {
     // ADS: the gun rides up to eye level and centres under the crosshair (Valorant/COD sight-in), bob/sway/idle
     // drift damp out so the reticle actually holds still while aiming
     const ads = this.ads || 0, adsK = 1 - ads * 0.85;
-    const adsX = REST.x * (1 - ads) + 5.2 * ads, adsY = REST.y * (1 - ads) + (-6.5) * ads, adsZ = REST.z * (1 - ads) + -29 * ads;
+    const sightZ = SIGHT_Z[w], aimX = sightZ != null ? 0 : 5.2, aimY = sightZ != null ? -sightZ * holder.userData.scale : -6.5;
+    const adsX = REST.x * (1 - ads) + aimX * ads, adsY = REST.y * (1 - ads) + aimY * ads, adsZ = REST.z * (1 - ads) + (sightZ != null ? -17 : -29) * ads; // sighted guns come close, like looking down a real sight
+    // aiming down the sights shows only the gun (like Apex): the arms are hidden once the gun is most of the way up
+    if (holder.userData.arms) holder.userData.arms.visible = ads < 0.6;
     holder.position.set(adsX + drop * 3 + (this.sway[0] + bx + ix + rx) * adsK, adsY - drop * 11 + (this.sway[1] + by + iy) * adsK - land * 0.3 + this.climb * 0.6 + ry * adsK, adsZ + kick + drop * 2);
     // barrel converges slightly toward the crosshair (+yaw turns the muzzle left, toward the screen centre); recoil pitches it up
     holder.rotation.set(this.recoil * 0.12 + this.climb * 0.1 + this.slide * 0.05 - drop * 1.1 + this.sway[1] * 0.02 * adsK, (0.07 + this.sway[0] * 0.03 * adsK + this.recoil * 0.03 - drop * 0.25) * (1 - ads), this.sway[0] * 0.02 * adsK - this.recoil * 0.04 - drop * 0.3);

@@ -63,12 +63,35 @@
       <div class="es-row">
         <label>次のステージ <select id="es-map"></select></label>
         <label>モード <select id="es-mode"><option value="duel">デュエル</option><option value="arena">アリーナ</option></select></label>
+        <label>武器 <select id="es-loadout"><option value="all">全部使える</option><option value="ak">AKだけ</option><option value="sr">SRだけ</option><option value="handgun">ハンドガンだけ</option><option value="knife">ナイフだけ</option></select></label>
+        <label>動き <select id="es-physics"><option value="apex">キビキビ</option><option value="vq3">VQ3</option><option value="cpm">CPM</option></select></label>
         <button id="es-rematch" class="primary">再戦</button>
+        <button id="es-lobby" class="hidden">ロビーに戻る</button>
         <button id="es-leave">退出</button>
       </div>
       <div id="es-votes"></div>
       <div id="es-auto"></div>
     </div>
+  </div>
+</div>
+<div id="lobby" class="hidden">
+  <div class="lb-panel">
+    <div class="lb-head">
+      <div><div class="lb-title">ロビー</div><div id="lb-sub" class="lb-sub"></div></div>
+      <div id="lb-codebox" class="lb-codebox hidden">ルームコード <b id="lb-code"></b> <button id="lb-copy">招待リンクをコピー</button></div>
+    </div>
+    <div id="lb-members" class="lb-members"></div>
+    <div class="lb-rules">
+      <div id="lb-rules-edit" class="lb-rules-edit hidden">
+        <label>ステージ <select id="lb-map"></select></label>
+        <label>モード <select id="lb-mode"><option value="duel">デュエル</option><option value="arena">アリーナ</option></select></label>
+        <label>武器 <select id="lb-loadout"><option value="all">全部使える</option><option value="ak">AKだけ</option><option value="sr">SRだけ</option><option value="handgun">ハンドガンだけ</option><option value="knife">ナイフだけ</option></select></label>
+        <label>動き <select id="lb-physics"><option value="apex">キビキビ</option><option value="vq3">VQ3</option><option value="cpm">CPM</option></select></label>
+      </div>
+      <div id="lb-rules-view" class="lb-rules-view"></div>
+    </div>
+    <div class="lb-actions"><button id="lb-ready" class="primary">準備OK</button><button id="lb-leave">退出</button></div>
+    <div id="lb-note" class="lb-note"></div>
   </div>
 </div>
 <div id="menu">
