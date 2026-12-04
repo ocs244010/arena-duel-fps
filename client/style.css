@@ -16,6 +16,7 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-f
 #crosshair.hit .ch-dot { background: var(--accent); }
 #hitmarker { position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; transform: translate(-50%,-50%) rotate(45deg); opacity: 0; border: 2px solid var(--accent); border-radius: 2px; }
 #hitmarker.show { animation: hm 220ms ease-out; }
+#hitmarker.head { border-color: #ff4a4a; width: 44px; height: 44px; } /* headshot */
 @keyframes hm { 0% { opacity: 1; transform: translate(-50%,-50%) rotate(45deg) scale(0.7);} 100% { opacity: 0; transform: translate(-50%,-50%) rotate(45deg) scale(1.3);} }
 /* screen flashes */
 #damage-flash { position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(255,0,0,0) 35%, rgba(255,24,24,0.6) 100%); opacity: 0; transition: opacity 140ms; }

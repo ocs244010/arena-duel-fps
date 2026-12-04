@@ -54,11 +54,11 @@ export const LOADOUTS = {
 export const WEAPON_DEFS = {
   // Knife: left click slashes for 50 (0.4 s); right click is a heavy stab (1 s) that kills from behind and does 50 from the front.
   [WEAPONS.GAUNTLET]: { name: 'Knife', key: 'knife', damage: 50, refire: 400, heavyRefire: 1000, range: 34, hitscan: true, melee: true, ammoStart: -1 },
-  [WEAPONS.MACHINEGUN]: { name: 'AK', key: 'ak', damage: 14, refire: 95, hitscan: true, spread: 160, range: 8192, ammoStart: -1, ammoMax: -1, mag: 30, reload: 2200 },
-  [WEAPONS.SHOTGUN]: { name: 'Handgun', key: 'handgun', damage: 20, refire: 190, hitscan: true, spread: 90, range: 8192, ammoStart: -1, ammoMax: -1, mag: 12, reload: 1500 },
+  [WEAPONS.MACHINEGUN]: { name: 'AK', key: 'ak', damage: 10, headDamage: 18, refire: 95, hitscan: true, spread: 160, range: 8192, ammoStart: -1, ammoMax: -1, mag: 30, reload: 2200 },
+  [WEAPONS.SHOTGUN]: { name: 'Handgun', key: 'handgun', damage: 8, headDamage: 20, refire: 190, hitscan: true, spread: 90, range: 8192, ammoStart: -1, ammoMax: -1, mag: 12, reload: 1500 },
   [WEAPONS.ROCKET]: { name: 'Rocket Launcher', key: 'rocket', damage: 100, refire: 800, speed: 900, splashDamage: 100, splashRadius: 120, ammoStart: 10, ammoPickup: 5, ammoMax: 200, projectile: true },
   [WEAPONS.LIGHTNING]: { name: 'Lightning Gun', key: 'lightning', damage: 8, refire: 50, hitscan: true, range: 768, ammoStart: 60, ammoPickup: 60, ammoMax: 200 },
-  [WEAPONS.RAIL]: { name: 'SR', key: 'sr', damage: 100, refire: 1350, hitscan: true, range: 8192, ammoStart: -1, ammoMax: -1, mag: 5, reload: 3000, oneShot: true }, // SR: any hit kills
+  [WEAPONS.RAIL]: { name: 'SR', key: 'sr', damage: 80, headKill: true, hipSpread: 150, refire: 250, hitscan: true, range: 8192, ammoStart: -1, ammoMax: -1, mag: 1, reload: 3000 }, // SR: a head hit kills, the body takes 80; one round, reloaded right after each shot
   [WEAPONS.PLASMA]: { name: 'Plasma Gun', key: 'plasma', damage: 20, refire: 100, speed: 2000, splashDamage: 15, splashRadius: 20, ammoStart: 50, ammoPickup: 30, ammoMax: 200, projectile: true },
 };
 
@@ -139,6 +139,9 @@ export const playerColorHex = (i, fallback) => (Number.isInteger(i) && PLAYER_CO
 // Practice bot difficulty tiers (menu labels -> Bot skill)
 export const BOT_TIERS = { easy: 0.12, normal: 0.4, hard: 0.62, pro: 0.82 }; // lowered (v2): every tier hits about half as often as before
 
+// Headshots: a bullet that hits the top HEAD_HEIGHT units of a player's box (the round head of the model) does the gun's
+// headDamage instead of its damage (the SR's headKill kills outright).
+export const HEAD_HEIGHT = 9;
 export const BUTTONS = { ATTACK: 1, JUMP: 2, CROUCH: 4, ZOOM: 8, SPRINT: 16, RELOAD: 32 };
 
 export const LAG_COMP_MAX_MS = 250;

@@ -190,7 +190,7 @@ export class Hud {
   event(e, cg) {
     switch (e.type) {
       case EV.PICKUP: if (e.id === cg.localId) { this.pickup(ITEM_JA[e.itemType] || ITEMS[e.itemType].label); this.flash('pickup-flash', 1, 120); } break;
-      case EV.HIT: if (e.id === cg.localId) this.hit(e.damage); break;
+      case EV.HIT: if (e.id === cg.localId) this.hit(e.damage, e.head); break;
       case EV.PAIN: if (e.id === cg.localId) { this.damageFlash(e.damage); this.damageDir(e, cg); } break;
       case EV.DEATH: { const s = cg.latestSnap; const sp = (id) => (s && s.players.find((x) => x.id === id)) || null; const nm = (id) => { const p = sp(id); return p ? p.n : (cg.game.players.get(id)?.name || '不明'); };
         const mine = (id) => id === cg.localId;
@@ -308,7 +308,7 @@ export class Hud {
     clearTimeout(this.medalTimer); this.medalTimer = setTimeout(() => el.classList.remove('show'), 2200);
   }
   center(text, ms, sub = '') { const el = $('center-msg'); el.innerHTML = esc(text) + (sub ? `<span class="sub">${esc(sub)}</span>` : ''); el.style.opacity = 1; clearTimeout(this.centerTimer); this.centerTimer = setTimeout(() => (el.style.opacity = 0), ms); }
-  hit(dmg) { const hm = $('hitmarker'); hm.classList.remove('show'); void hm.offsetWidth; hm.classList.add('show'); const ch = $('crosshair'); ch.classList.add('hit'); setTimeout(() => ch.classList.remove('hit'), 150); }
+  hit(dmg, head) { const hm = $('hitmarker'); hm.classList.remove('show'); hm.classList.toggle('head', !!head); void hm.offsetWidth; hm.classList.add('show'); const ch = $('crosshair'); ch.classList.add('hit'); setTimeout(() => ch.classList.remove('hit'), 150); }
   damageFlash(dmg) { this.flash('damage-flash', Math.min(1, 0.3 + dmg / 90), 100); }
   flash(id, opacity, ms) { const el = $(id); el.style.opacity = opacity; clearTimeout(this['ft_' + id]); this['ft_' + id] = setTimeout(() => (el.style.opacity = 0), ms); }
   // Damage direction arc: rotated so the arc sits toward the attacker relative to the current view yaw.

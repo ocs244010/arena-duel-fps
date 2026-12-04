@@ -3,6 +3,7 @@ import {
   PM, WEAPONS, WEAPON_DEFS, WEAPON_ORDER, LOADOUTS, WEAPON_DROP_TIME, WEAPON_RAISE_TIME, SELF_DAMAGE_SCALE, ARMOR_PROTECTION,
   HEALTH, ARMOR, ITEMS, ITEM_HALF, MATCH, BUTTONS, TICK_MS, FRAMETIME, EV, LAG_COMP_MAX_MS, HISTORY_TICKS, PHYSICS, PLAYER_SKINS, PLAYER_COLORS,
   AWARDS, CARNAGE_REWARD_TIME, TIME_WARNINGS, ROYALE,
+  HEAD_HEIGHT,
 } from './constants.js';
 import { pmove, newPlayerState, PMF } from './pmove.js';
 import { traceBox } from './trace.js';
@@ -308,7 +309,7 @@ export class Game {
     const attack = (cmd.buttons & BUTTONS.ATTACK) !== 0 || heavy;
     // magazine: R reloads a part-empty one; pulling the trigger on an empty one reloads it
     const mag = WEAPON_DEFS[p.weapon].mag, clip = mag ? (p.clip && p.clip[p.weapon] != null ? p.clip[p.weapon] : mag) : 0;
-    if (mag && p.weaponState === 'ready' && ((cmd.buttons & BUTTONS.RELOAD) && clip < mag || attack && clip <= 0)) {
+    if (mag && p.weaponState === 'ready' && ((cmd.buttons & BUTTONS.RELOAD) && clip < mag || clip <= 0)) { // an empty magazine reloads by itself
       p.weaponState = 'reloading'; p.weaponTime = WEAPON_DEFS[p.weapon].reload;
       events.push({ type: EV.RELOAD, weapon: p.weapon, time: WEAPON_DEFS[p.weapon].reload });
       return;
@@ -380,9 +381,11 @@ export class Game {
     let impactSent = false; // Q3 has no per-pellet shotgun impact sound: one BULLET_IMPACT per blast
     for (let i = 0; i < pellets; i++) {
       let dir = av.forward;
-      if (wd.spread) {
+      // SR: dead straight through the scope, a little loose from the hip (hipSpread, only when not zoomed)
+      const spread = wd.spread ? wd.spread * spreadScale : (wd.hipSpread && !zoomed ? wd.hipSpread : 0);
+      if (spread) {
         // Q3 bullet spread: r = crandom*spread, u = crandom*spread at 8192 units
-        const r = (rng() * 2 - 1) * wd.spread * spreadScale, u = (rng() * 2 - 1) * wd.spread * spreadScale;
+        const r = (rng() * 2 - 1) * spread, u = (rng() * 2 - 1) * spread;
         const end = ma(ma(ma(eye, 8192, av.forward), r, av.right), u, av.up);
         dir = normalize(sub(end, eye));
       }
@@ -391,7 +394,13 @@ export class Game {
       if (w === WEAPONS.RAIL) { this.railAccuracy(p, !!tr.entity); this.events.push({ type: EV.RAIL_TRAIL, id: p.id, start: copy(eye), end: copy(tr.endpos) }); }
       if (tr.entity) {
         const q = this.players.get(tr.entity.id);
-        this.damage(q, p, wd.oneShot && q ? Math.max(wd.damage, q.health + q.armor) : wd.damage, dir, tr.endpos, w, 0);
+        // headshot: the hit point is in the top HEAD_HEIGHT units of the (rewound) player box
+        const head = tr.endpos[2] >= tr.entity.origin[2] + tr.entity.maxs[2] - HEAD_HEIGHT;
+        let dmg = wd.damage;
+        if (head && q) dmg = wd.headKill ? Math.max(wd.damage, q.health + q.armor) : (wd.headDamage || wd.damage);
+        this.headHit = head; // read by damage() for the HIT event
+        this.damage(q, p, dmg, dir, tr.endpos, w, 0);
+        this.headHit = false;
         if (w === WEAPONS.LIGHTNING) this.events.push({ type: EV.LG_HIT, id: p.id, origin: copy(tr.endpos) });
       } else if (tr.fraction < 1) {
         if (w === WEAPONS.LIGHTNING) this.events.push({ type: EV.LG_HIT, id: p.id, origin: copy(tr.endpos), world: true, normal: tr.plane ? copy(tr.plane.n) : [0, 0, 1] });
@@ -539,7 +548,7 @@ export class Game {
       if (typeof mod === 'number' && attacker.lastHitTick[mod] !== this.tick) { attacker.lastHitTick[mod] = this.tick; attacker.hitsBy[mod] = (attacker.hitsBy[mod] || 0) + 1; }
     }
     this.events.push({ type: EV.PAIN, id: target.id, attacker: attacker ? attacker.id : 0, damage: take + asave, health: target.health, origin: copy(target.ps.origin), mod, self: attacker === target });
-    if (attacker && attacker !== target) this.events.push({ type: EV.HIT, id: attacker.id, target: target.id, damage: take + asave, origin: copy(point), weapon: typeof mod === 'number' ? mod : 0 });
+    if (attacker && attacker !== target) this.events.push({ type: EV.HIT, id: attacker.id, target: target.id, damage: take + asave, origin: copy(point), weapon: typeof mod === 'number' ? mod : 0, head: this.headHit ? 1 : 0 });
     if (target.health <= 0) this.killPlayer(target, attacker, mod, take + asave);
   }
 
