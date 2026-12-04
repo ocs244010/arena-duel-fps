@@ -61,3 +61,51 @@ test('two rule changes in quick succession: the second is applied after the firs
   await p1; await p2; for (let i = 0; i < 50 && s.map.name !== 'yard'; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(s.map.name, 'yard'); assert.equal(s.game.rules.loadout, 'sr');
 });
+
+test('rematch screen: votes for the weapon rule and movement become the next match rules', async () => {
+  const { GameSession, loopbackPair } = await import('../shared/session.js');
+  const { MSG, PROTOCOL_VERSION } = await import('../shared/protocol.js');
+  const s = new GameSession(await loadMap('testbox'), { rules: { loadout: 'all', physics: 'apex' }, loadMap });
+  const [a, b] = loopbackPair(); const got = []; a.onmessage = (m) => got.push(m);
+  s.attach(b, { local: true }); a.send({ t: MSG.JOIN, name: 'host', v: PROTOCOL_VERSION });
+  await new Promise((r) => setTimeout(r, 5));
+  s.onMatchEnd();
+  a.send({ t: MSG.VOTE, loadout: 'sr', physics: 'vq3' }); await new Promise((r) => setTimeout(r, 5));
+  let v = s.votesMsg(); assert.equal(v.next.loadout, 'sr'); assert.equal(v.next.physics, 'vq3');
+  a.send({ t: MSG.VOTE, loadout: 'bogus' }); await new Promise((r) => setTimeout(r, 5));
+  assert.equal(s.votesMsg().next.loadout, 'all', 'an unknown rule is ignored');
+  a.send({ t: MSG.VOTE, loadout: 'knife' }); await new Promise((r) => setTimeout(r, 5));
+  await s.startNext();
+  for (let i = 0; i < 50 && s.changing; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(s.game.rules.loadout, 'knife'); assert.equal(s.game.rules.physics, 'vq3');
+  const mc = got.filter((m) => m.t === MSG.MAPCHANGE).pop();
+  assert.ok(mc && mc.rules.loadout === 'knife' && mc.rules.physics === 'vq3', 'clients follow with the new rules');
+});
+
+test('room lobby: the match is held until every member but the leader is ready; rule changes clear ready; back to the lobby', async () => {
+  const { GameSession, loopbackPair } = await import('../shared/session.js');
+  const { MSG, PROTOCOL_VERSION } = await import('../shared/protocol.js');
+  const s = new GameSession(await loadMap('testbox'), { rules: { warmup: 0 }, loadMap, lobby: true });
+  const [a, b] = loopbackPair(); const gotA = []; a.onmessage = (m) => gotA.push(m);
+  s.attach(b, { local: true }); a.send({ t: MSG.JOIN, name: 'leader', v: PROTOCOL_VERSION });
+  const [c, d] = loopbackPair(); const gotC = []; c.onmessage = (m) => gotC.push(m);
+  s.attach(d, {}); c.send({ t: MSG.JOIN, name: 'guest', v: PROTOCOL_VERSION });
+  await new Promise((r) => setTimeout(r, 5));
+  const step = (n) => { for (let i = 0; i < n; i++) s.game.step(); };
+  let lob = gotC.filter((m) => m.t === MSG.LOBBY).pop();
+  assert.ok(lob && lob.open && lob.players.length === 2, 'both see the lobby with two members');
+  assert.equal(lob.leader, lob.players.find((p) => p.name === 'leader').id, 'the host is the leader');
+  step(300); assert.notEqual(s.game.match.state, 'playing', 'held while the lobby is open');
+  // the leader changes a rule: still the lobby, ready flags cleared
+  c.send({ t: MSG.REMATCH, ready: true }); await new Promise((r) => setTimeout(r, 5));
+  assert.equal(s.lobby, false, 'the only member ready -> the match starts');
+  s.backToLobby(); assert.equal(s.lobby, true);
+  await s.setRules({ map: 'testbox', mode: 'duel', rules: { loadout: 'sr' } });
+  lob = gotC.filter((m) => m.t === MSG.LOBBY).pop();
+  assert.ok(lob.open && lob.rules.loadout === 'sr' && !lob.players.find((p) => p.name === 'guest').ready, 'rule change keeps the lobby open and clears ready');
+  step(300); assert.notEqual(s.game.match.state, 'playing', 'still held after the map rebuild');
+  a.send({ t: MSG.LOADED, map: 'testbox' }); c.send({ t: MSG.LOADED, map: 'testbox' });
+  c.send({ t: MSG.REMATCH, ready: true }); await new Promise((r) => setTimeout(r, 5));
+  assert.equal(s.lobby, false);
+  step(400); assert.equal(s.game.match.state, 'playing', 'the match runs once everyone is ready');
+});

@@ -13,7 +13,7 @@
 //   readability  team-coloured emissive stripe + visor on every skin, blob shadow under the feet.
 // Skins are chosen from the player's name (bots) unless the snapshot carries a chosen one.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { WEAPONS, EV, playerColorHex } from '../../shared/constants.js';
 import { makeWeaponMesh, ambientLightMap, MODEL_AMBIENT } from './weapons.js';
 import { getSprite } from './particles.js';
@@ -240,28 +240,75 @@ export class PlayerModel {
     this.paintLayout = layoutPaint(parts);
     for (const b of this.bones) mergeBone(b);
   }
-  // Plain body: a smooth white mannequin, no gear and no face - rounded joints, a tapered chest and waist, mitten
-  // hands, simple feet. Every surface is paintable (client/skinpaint.js).
+  // Plain body: the めっちゃカメレオン figure - a smooth white gingerbread-like silhouette, big round head, thick
+  // tube arms and legs with rounded ends (no hands, no feet, no face). Every surface is paintable (client/skinpaint.js).
   dressPlain(mesh, M, kneeL, kneeR, elL, elR) {
-    const S = (r, a = 18, b = 12) => zsph(r, a, b), C = (rt, rb, h) => zcyl(rt, rb, h, 18);
-    // turned (lathe) profiles: [radius, height] from bottom to top, z-up, flattened front-to-back by the x scale
-    const lathe = (key, pts) => geo('lathe:' + key, () => new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), 28).rotateX(Math.PI / 2));
-    const pelvis = lathe('pelvis', [[0.01, -3.6], [3.6, -3.4], [5.8, -2], [6.6, 0.5], [6.5, 3], [5.8, 5.5], [5.2, 7.5], [0.01, 7.6]]);
-    const body = lathe('torso2', [[0.01, -1], [5.4, -0.6], [5.8, 1.5], [5.4, 4.5], [5.2, 6.5], [5.8, 9.5], [6.6, 12.5], [6.9, 15], [6.8, 17.5], [6.0, 19.5], [4.4, 21], [2.7, 21.8], [0.01, 22]]);
-    mesh(this.legs, pelvis, M.suit, 0, 0, 0, 0.82, 0.88, 1.0);                                      // hips
+    const smooth = (a, b, t) => { const k = Math.min(1, Math.max(0, (t - a) / (b - a))); return k * k * (3 - 2 * k); };
+    // Finish a surface of revolution: optional per-vertex reshaping (front/back asymmetry: chest, buttocks, calves,
+    // the back of the skull), then smooth normals across the lathe seam, and an empty uv set (merged parts need one).
+    const finish = (g, shape) => {
+      if (shape) { const P = g.attributes.position, v = new THREE.Vector3(); for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i); shape(v); P.setXYZ(i, v.x, v.y, v.z); } }
+      g.deleteAttribute('normal'); g.deleteAttribute('uv'); g = mergeVertices(g); g.computeVertexNormals();
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      return g;
+    };
+    // A limb segment hanging from its pivot: a ball of radius r1 on the pivot, a ball of radius r2 at z = -L, and the
+    // muscle profile `mids` ([radius, z] pairs) between them, all through one smooth spline. Each joint is the end ball
+    // of one segment sitting exactly on the start ball of the next (same centre, same radius): bent knees and elbows
+    // stay one rounded surface.
+    const limb = (key, r1, mids, r2, L, shape) => geo('limb3:' + key, () => {
+      // radius as a function of height: the two end balls exactly, and between them a monotone cubic (Fritsch-Carlson)
+      // through the muscle knots - smooth slopes, no bulge at the knots, never folding back; flat (vertical side) where it
+      // meets each ball's equator, so the joint is seamless
+      const K = [[-L, r2], ...[...mids].map(([r, z]) => [z, r]).sort((p, q) => p[0] - q[0]), [0, r1]];
+      const n0 = K.length, d = [], m = new Array(n0).fill(0);
+      for (let i = 0; i < n0 - 1; i++) d.push((K[i + 1][1] - K[i][1]) / (K[i + 1][0] - K[i][0]));
+      for (let i = 1; i < n0 - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (2 * d[i - 1] * d[i]) / (d[i - 1] + d[i]);
+      const rAt = (z) => {
+        let i = 0; while (i < n0 - 2 && z > K[i + 1][0]) i++;
+        const [za, ra] = K[i], [zb, rb] = K[i + 1], h = zb - za, t = Math.min(1, Math.max(0, (z - za) / h));
+        const h00 = 2 * t ** 3 - 3 * t ** 2 + 1, h10 = t ** 3 - 2 * t ** 2 + t, h01 = -2 * t ** 3 + 3 * t ** 2, h11 = t ** 3 - t ** 2;
+        return h00 * ra + h10 * h * m[i] + h01 * rb + h11 * h * m[i + 1];
+      };
+      const pts = [];
+      for (let i = 0; i <= 8; i++) { const t = -Math.PI / 2 + (Math.PI / 2) * (i / 8); pts.push(new THREE.Vector2(r2 * Math.cos(t), -L + r2 * Math.sin(t))); } // bottom ball
+      const n = Math.max(6, Math.round(L * 2.5));
+      for (let i = 1; i < n; i++) { const z = -L + L * (i / n); pts.push(new THREE.Vector2(rAt(z), z)); }
+      for (let i = 0; i <= 8; i++) { const t = (Math.PI / 2) * (i / 8); pts.push(new THREE.Vector2(r1 * Math.cos(t), r1 * Math.sin(t))); }              // top ball
+      pts[0].x = 0.001; pts[pts.length - 1].x = 0.001;
+      return finish(new THREE.LatheGeometry(pts, 24).rotateX(Math.PI / 2), shape);
+    });
+    // ---- trunk: one soft block from the crotch to the neck (the めっちゃカメレオン silhouette): nearly straight sides,
+    // a little wider at the hips, rounded shoulders, a short neck that pinches in under the head; flat front-to-back ----
+    const trunk = geo('trunk4', () => {
+      const prof = [[0.01, -6.6], [3.6, -6.4], [6.4, -5.4], [7.7, -3.6], [7.9, -1], [7.5, 3], [7.2, 8], [7.4, 12], [7.4, 14.6], [6.6, 16.6], [4.8, 17.9], [3.7, 18.8], [3.5, 20.5], [0.01, 21]];
+      const pts = new THREE.SplineCurve(prof.map(([r, z]) => new THREE.Vector2(r, z))).getPoints(64); pts[0].x = 0.001; pts[pts.length - 1].x = 0.001;
+      return finish(new THREE.LatheGeometry(pts, 32).rotateX(Math.PI / 2), (v) => {
+        const neck = smooth(16.5, 18.8, v.z);
+        v.x *= 0.7 + (0.92 - 0.7) * neck; // flat body, round neck
+      });
+    });
+    // ---- head: a big round ball (about a fifth of the height), slightly wider than tall, no face ----
+    const head = geo('head3', () => {
+      const prof = [[0.01, -9.0], [3.4, -8.8], [3.2, -7.2]]; // the neck, then a round ball of radius 6
+      for (let i = 0; i <= 12; i++) { const a = 0.62 + (Math.PI - 0.62) * (i / 12); prof.push([Math.max(0.01, 6 * Math.sin(a)), 0.1 - 6 * Math.cos(a)]); }
+      const pts = new THREE.SplineCurve(prof.map(([r, z]) => new THREE.Vector2(r, z))).getPoints(48); pts[0].x = 0.001; pts[pts.length - 1].x = 0.001;
+      return finish(new THREE.LatheGeometry(pts, 32).rotateX(Math.PI / 2), (v) => { v.x *= 0.92; });
+    });
+    mesh(this.torso, trunk, M.armor);
+    // shoulder line: its end balls sit exactly on the shoulder pivots (y = +-8.2, z = 16) with the arms' top radius
+    mesh(this.torso, limb('shoulders4', 2.7, [[2.9, -5], [2.9, -11.4]], 2.7, 16.4), M.armor, 0, -8.2, 16, 0.75, 1, 1, Math.PI / 2, 0, 0);
+    mesh(this.head, head, M.flesh, 0, 0, 0.9); this.headMesh = null;
+    // legs: thick, nearly straight tubes ending in a rounded stump (no feet), almost touching each other
     for (const [hip, knee] of [[this.hipL, kneeL], [this.hipR, kneeR]]) {
-      mesh(hip, S(3.3), M.suit, 0, 0, -0.5); mesh(hip, C(3.4, 2.8, 11), M.suit, 0, 0, -5.5);     // hip joint, thigh
-      mesh(knee, S(2.8), M.suit, 0, 0, 0); mesh(knee, C(2.7, 2.1, 10), M.suit, 0, 0, -5);        // knee, shin
-      mesh(knee, S(3.0), M.suit, 1.8, 0, -11.3, 1.7, 0.95, 0.55);                                  // foot
+      mesh(hip, limb('thigh4', 3.6, [[3.55, -5]], 3.35, 11), M.suit);
+      mesh(knee, limb('shin4', 3.35, [[3.25, -5]], 3.05, 10.4), M.suit);
     }
+    // arms: thick tubes, no hands or fingers, a rounded end
     for (const [sh, el] of [[this.armR, elR], [this.armL, elL]]) {
-      mesh(sh, S(2.9), M.suit, 0, 0, -0.3); mesh(sh, C(2.4, 2.1, 10), M.suit, 0, 0, -5);         // shoulder, upper arm
-      mesh(el, S(2.1), M.suit, 0, 0, 0); mesh(el, C(2.1, 1.8, 10), M.suit, 0, 0, -5);            // elbow, forearm
-      mesh(el, S(2.3), M.suit, 0.2, 0, -11, 1.0, 0.8, 1.3);                                        // hand
+      mesh(sh, limb('upperarm4', 2.7, [[2.6, -5]], 2.45, 10), M.suit);
+      mesh(el, limb('forearm4', 2.45, [[2.4, -5.5]], 2.35, 11), M.suit);
     }
-    mesh(this.torso, body, M.armor, 0, 0, 0, 0.7, 0.8, 1.0);  // chest + waist in one smooth piece; 0.8 wide keeps the chest (5.5) inside the arms (shoulders at 8.2, arm radius 2.5)
-    mesh(this.torso, C(2.3, 2.7, 5), M.armor, 0, 0, 21.5);                                         // neck
-    mesh(this.head, S(5.1, 22, 16), M.flesh, 0, 0, 0.6, 0.95, 0.88, 1.12); this.headMesh = null;  // head (no face)
   }
   // ---- paint ----
   // The materials for (skin, colour): the shared cached set, or this model's own clones carrying its paint texture

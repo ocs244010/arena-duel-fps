@@ -78,6 +78,8 @@ export class PeerTransport {
       this.peer = peer;
       peer.on('open', () => resolve(code));
       peer.on('error', (e) => reject(e));
+      // the signalling link dropped (sleep, network blip): get the room back on it so guests can still find / rejoin it
+      peer.on('disconnected', () => { setTimeout(() => { try { if (!peer.destroyed) peer.reconnect(); } catch {} }, 1500); });
       // the first guest is this transport's own link; anyone after that (a 3rd person: room full -> watch or leave,
       // or a new opponent after the first left) goes to onExtra so the host session can decide, instead of being dropped
       peer.on('connection', (conn) => { if (!this.conn) { this._wire(conn); return; } if (this.onExtra) this.onExtra(conn); else conn.close(); });

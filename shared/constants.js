@@ -37,6 +37,8 @@ export const WEAPONS = {
 };
 export const WEAPON_NAMES = ['none', 'knife', 'ak', 'handgun', 'grenade', 'rocket', 'lightning', 'sr', 'plasma'];
 // spawn loadout / key order: 1 Handgun, 2 AK, 3 SR, 4 Knife
+// Guns have a magazine (mag rounds, reload ms): the reserve stays infinite, but an empty magazine has to be reloaded
+// (R, or automatically when you pull the trigger on an empty one). Switching weapons cancels a reload.
 export const ACTIVE_WEAPONS = [WEAPONS.SHOTGUN, WEAPONS.MACHINEGUN, WEAPONS.RAIL, WEAPONS.GAUNTLET];
 export const WEAPON_ORDER = ACTIVE_WEAPONS;
 // Weapon rule chosen by whoever sets up the match (rules.loadout): which weapons everyone spawns with. Each single-gun
@@ -50,12 +52,13 @@ export const LOADOUTS = {
 };
 
 export const WEAPON_DEFS = {
-  [WEAPONS.GAUNTLET]: { name: 'Knife', key: 'knife', damage: 45, refire: 400, range: 34, hitscan: true, melee: true, ammoStart: -1 },
-  [WEAPONS.MACHINEGUN]: { name: 'AK', key: 'ak', damage: 14, refire: 95, hitscan: true, spread: 160, range: 8192, ammoStart: -1, ammoMax: -1 },
-  [WEAPONS.SHOTGUN]: { name: 'Handgun', key: 'handgun', damage: 20, refire: 190, hitscan: true, spread: 90, range: 8192, ammoStart: -1, ammoMax: -1 },
+  // Knife: left click slashes for 50 (0.4 s); right click is a heavy stab (1 s) that kills from behind and does 50 from the front.
+  [WEAPONS.GAUNTLET]: { name: 'Knife', key: 'knife', damage: 50, refire: 400, heavyRefire: 1000, range: 34, hitscan: true, melee: true, ammoStart: -1 },
+  [WEAPONS.MACHINEGUN]: { name: 'AK', key: 'ak', damage: 10, headDamage: 18, refire: 95, hitscan: true, spread: 160, range: 8192, ammoStart: -1, ammoMax: -1, mag: 30, reload: 2200 },
+  [WEAPONS.SHOTGUN]: { name: 'Handgun', key: 'handgun', damage: 8, headDamage: 20, refire: 190, hitscan: true, spread: 90, range: 8192, ammoStart: -1, ammoMax: -1, mag: 12, reload: 1500 },
   [WEAPONS.ROCKET]: { name: 'Rocket Launcher', key: 'rocket', damage: 100, refire: 800, speed: 900, splashDamage: 100, splashRadius: 120, ammoStart: 10, ammoPickup: 5, ammoMax: 200, projectile: true },
   [WEAPONS.LIGHTNING]: { name: 'Lightning Gun', key: 'lightning', damage: 8, refire: 50, hitscan: true, range: 768, ammoStart: 60, ammoPickup: 60, ammoMax: 200 },
-  [WEAPONS.RAIL]: { name: 'SR', key: 'sr', damage: 100, refire: 1350, hitscan: true, range: 8192, ammoStart: -1, ammoMax: -1 },
+  [WEAPONS.RAIL]: { name: 'SR', key: 'sr', damage: 80, headKill: true, hipSpread: 150, refire: 250, hitscan: true, range: 8192, ammoStart: -1, ammoMax: -1, mag: 1, reload: 3000 }, // SR: a head hit kills, the body takes 80; one round, reloaded right after each shot
   [WEAPONS.PLASMA]: { name: 'Plasma Gun', key: 'plasma', damage: 20, refire: 100, speed: 2000, splashDamage: 15, splashRadius: 20, ammoStart: 50, ammoPickup: 30, ammoMax: 200, projectile: true },
 };
 
@@ -100,11 +103,17 @@ export const ITEM_HALF = 15;
 // alive wins, or most frags if the timelimit runs out first. ZONE below shrinks a circular safe area over the
 // match so players can't simply hide out the clock; standing outside it costs health periodically.
 export const MATCH = {
-  duel: { timelimit: 5 * 60 * 1000, fraglimit: 0, respawnMin: 1700, respawnForce: 5000, warmup: 3000, intermission: 30000, physics: 'vq3' },
-  arena: { rounds: 10, roundTimelimit: 90 * 1000, respawnMin: 0, respawnForce: 0, roundRest: 2000, roundCountdown: 3000, warmup: 3000, intermission: 30000, physics: 'vq3' },
+  duel: { timelimit: 5 * 60 * 1000, fraglimit: 0, respawnMin: 1700, respawnForce: 5000, warmup: 3000, intermission: 30000, physics: 'apex' },
+  arena: { rounds: 10, roundTimelimit: 90 * 1000, respawnMin: 0, respawnForce: 0, roundRest: 2000, roundCountdown: 3000, warmup: 3000, intermission: 30000, physics: 'apex' },
   royale: { timelimit: 6 * 60 * 1000, fraglimit: 0, respawnMin: 0, respawnForce: 0, warmup: 3000, intermission: 30000, physics: 'vq3' },
 };
-export const PHYSICS = ['vq3', 'cpm'];
+export const PHYSICS = ['apex', 'vq3', 'cpm'];
+// 'apex' (the default): Valorant-crisp ground movement - full speed in about 2 ticks and a stop in about 4 (accelerate 50,
+// friction 30 instead of Q3's 10 / 6) - walking by default and running only while SPRINT (Shift) is held (walkScale of
+// the run speed), plus Source air strafing:
+// the air wish speed is capped at 30 with a strong air acceleration, so holding A or D while turning the mouse bends
+// the flight (Q3 vq3's airaccelerate 1 barely does), while holding W in the air adds nothing (no air speed gain).
+export const APEX = { accelerate: 50, friction: 30, airaccelerate: 12, airwishspeed: 30, walkScale: 0.7 };
 // Battle royale lobby size and shrinking-zone tuning. maxPlayers is this mode's player cap (session.js/server use it
 // as the default maxClients when no explicit cap is given); the rest governs the zone: it starts at startRadius
 // (centred on the map origin, which every map is built around) and shrinks linearly to endRadius over the window
@@ -130,14 +139,17 @@ export const playerColorHex = (i, fallback) => (Number.isInteger(i) && PLAYER_CO
 // Practice bot difficulty tiers (menu labels -> Bot skill)
 export const BOT_TIERS = { easy: 0.12, normal: 0.4, hard: 0.62, pro: 0.82 }; // lowered (v2): every tier hits about half as often as before
 
-export const BUTTONS = { ATTACK: 1, JUMP: 2, CROUCH: 4, ZOOM: 8 };
+// Headshots: a bullet that hits the top HEAD_HEIGHT units of a player's box (the round head of the model) does the gun's
+// headDamage instead of its damage (the SR's headKill kills outright).
+export const HEAD_HEIGHT = 9;
+export const BUTTONS = { ATTACK: 1, JUMP: 2, CROUCH: 4, ZOOM: 8, SPRINT: 16, RELOAD: 32 };
 
 export const LAG_COMP_MAX_MS = 250;
 export const HISTORY_TICKS = 64;
 
 export const EV = {
   FIRE: 1, HIT: 2, EXPLODE: 3, PICKUP: 4, PAIN: 5, DEATH: 6, RESPAWN: 7, JUMP: 8, LAND: 9, FOOTSTEP: 10,
-  ITEM_RESPAWN: 11, RAIL_TRAIL: 12, BULLET_IMPACT: 13, JUMPPAD: 14, TELEPORT: 15, WEAPON_CHANGE: 16, NOAMMO: 17,
+  ITEM_RESPAWN: 11, RAIL_TRAIL: 12, BULLET_IMPACT: 13, JUMPPAD: 14, TELEPORT: 15, WEAPON_CHANGE: 16, NOAMMO: 17, RELOAD: 32,
   MATCH_START: 18, MATCH_END: 19, ROUND_START: 20, ROUND_END: 21, GIB: 22, LG_HIT: 23, COUNTDOWN: 24, MAJOR_WARN: 25, FALL_DAMAGE: 26, STEP: 27,
   AWARD: 28, LEAD: 29, FRAGS_LEFT: 30, TIME_WARN: 31,   // announcer: medals (award: AWARDS), lead changes (status: taken/lost/tied), N frags left, N-minute warning
 };

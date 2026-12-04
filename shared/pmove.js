@@ -1,9 +1,11 @@
 // Port of Quake 3 bg_pmove.c (walk/air/friction/step-slide/jump/duck) on a fixed 60 Hz step.
-import { PM, CPM, BUTTONS, FRAMETIME, EV } from './constants.js';
+import { PM, CPM, APEX, BUTTONS, FRAMETIME, EV } from './constants.js';
 import { angleVectors, dot, length, normalize, copy, cross } from './vec3.js';
 import { traceBox } from './trace.js';
 
-export const PMF = { DUCKED: 1, JUMP_HELD: 2, TIME_KNOCKBACK: 4, TIME_LAND: 8, RESPAWNED: 16 };
+export const PMF = { DUCKED: 1, JUMP_HELD: 2, TIME_KNOCKBACK: 4, TIME_LAND: 8, RESPAWNED: 16, JUMP_DOWN: 32 };
+// apex rules: a jump pressed this long before landing still fires on touchdown (input buffer, ms)
+export const JUMP_BUFFER_MS = 150;
 
 export function newPlayerState() {
   return {
@@ -29,7 +31,7 @@ export function clipVelocity(inv, normal, overbounce) {
 //        physics: 'vq3' (default) | 'cpm' (the match rule; the Game passes rules.physics) }
 export function pmove(ps, cmd, ctx) {
   const frametime = ctx.frametime ?? FRAMETIME;
-  const pml = { frametime, groundPlane: false, walking: false, groundTrace: null, previousOrigin: copy(ps.origin), previousVelocity: copy(ps.velocity), cpm: ctx.physics === 'cpm' };
+  const pml = { frametime, groundPlane: false, walking: false, groundTrace: null, previousOrigin: copy(ps.origin), previousVelocity: copy(ps.velocity), cpm: ctx.physics === 'cpm', apex: ctx.physics === 'apex' };
   const events = ctx.events || null;
   const trace = (start, end, mins, maxs) => traceBox(ctx.world, start, end, mins, maxs, ctx.entities, { skip: ctx.skipId, skipFlags: ctx.skipFlags || 0 });
   pml.trace = trace;
@@ -168,10 +170,19 @@ function crashLand(ps, pml, events) {
 }
 
 function checkJump(ps, cmd, pml, events) {
-  const wantsJump = cmd.up >= 10 || (cmd.buttons & BUTTONS.JUMP);
-  if (!wantsJump) { ps.pmFlags &= ~PMF.JUMP_HELD; return false; }
-  if (ps.pmFlags & PMF.JUMP_HELD) return false; // must wait for jump to be released
+  const wantsJump = !!(cmd.up >= 10 || (cmd.buttons & BUTTONS.JUMP));
+  // apex rules: a fresh press is remembered for JUMP_BUFFER_MS, so a tap just before landing jumps on touchdown
+  if (ps.jumpBuf > 0) ps.jumpBuf = Math.max(0, ps.jumpBuf - Math.round(pml.frametime * 1000));
+  if (pml.apex) {
+    if (wantsJump && !(ps.pmFlags & PMF.JUMP_DOWN)) ps.jumpBuf = JUMP_BUFFER_MS;
+    if (wantsJump) ps.pmFlags |= PMF.JUMP_DOWN; else ps.pmFlags &= ~PMF.JUMP_DOWN;
+  } else ps.jumpBuf = 0;
+  const buffered = ps.jumpBuf > 0;
+  if (!wantsJump) ps.pmFlags &= ~PMF.JUMP_HELD;
+  if (!wantsJump && !buffered) return false;
+  if ((ps.pmFlags & PMF.JUMP_HELD) && !buffered) return false; // must wait for jump to be released
   if (!pml.walking) return false;
+  ps.jumpBuf = 0;
   pml.groundPlane = false;
   pml.walking = false;
   ps.groundEntity = false;
@@ -190,7 +201,7 @@ function friction(ps, pml, walkingOverride) {
   let drop = 0;
   if ((pml.walking || walkingOverride) && !(ps.pmFlags & PMF.TIME_KNOCKBACK)) {
     const control = speed < PM.stopspeed ? PM.stopspeed : speed;
-    drop += control * PM.friction * pml.frametime;
+    drop += control * (pml.apex ? APEX.friction : PM.friction) * pml.frametime;
   }
   let newspeed = speed - drop;
   if (newspeed < 0) newspeed = 0;
@@ -226,6 +237,13 @@ function airMove(ps, cmd, pml) {
     if (fmove === 0 && smove !== 0) { if (wishspeed > CPM.airwishspeed) wishspeed = CPM.airwishspeed; accel = CPM.strafeaccelerate; }
     accelerate(ps, wishdir, wishspeed, accel, pml.frametime);
     if (smove === 0 && fmove !== 0) airControl(ps, wishdir, wishspeed2, pml.frametime);
+  } else if (pml.apex) {
+    // Source / Apex air strafing (SV_AirAccelerate): the speed added along wishdir is capped by a small wish speed
+    // (30), but the acceleration itself scales with the full wish speed - so a sideways input while turning the mouse
+    // keeps bending the velocity without ever adding speed straight ahead
+    const capped = Math.min(wishspeed, APEX.airwishspeed);
+    const add = capped - dot(ps.velocity, wishdir);
+    if (add > 0 && wishspeed > 0) { const acc = Math.min(add, APEX.airaccelerate * wishspeed * pml.frametime); for (let i = 0; i < 3; i++) ps.velocity[i] += acc * wishdir[i]; }
   } else accelerate(ps, wishdir, wishspeed, PM.airaccelerate, pml.frametime);
   // we may have a ground plane that is very steep, even though we don't have a groundentity
   if (pml.groundPlane) ps.velocity = clipVelocity(ps.velocity, pml.groundTrace.plane.n, PM.overclip);
@@ -262,8 +280,9 @@ function walkMove(ps, cmd, pml, events) {
   let wishspeed = length(wishvel) * scale;
   if (ps.pmFlags & PMF.DUCKED) { if (wishspeed > PM.speed * PM.duckScale) wishspeed = PM.speed * PM.duckScale; }
   if (cmd.buttons & BUTTONS.ZOOM) { const cap = PM.speed * PM.zoomScale; if (wishspeed > cap) wishspeed = cap; } // ADS: aim-walk
+  if (pml.apex && !(cmd.buttons & BUTTONS.SPRINT)) { const cap = PM.speed * APEX.walkScale; if (wishspeed > cap) wishspeed = cap; } // walk unless sprinting
   // when a player gets hit, they temporarily lose full control
-  const accel = (ps.pmFlags & PMF.TIME_KNOCKBACK) || (pml.groundTrace.surfaceFlags & SURF_SLICK) ? PM.airaccelerate : PM.accelerate;
+  const accel = (ps.pmFlags & PMF.TIME_KNOCKBACK) || (pml.groundTrace.surfaceFlags & SURF_SLICK) ? PM.airaccelerate : (pml.apex ? APEX.accelerate : PM.accelerate);
   accelerate(ps, wishdir, wishspeed, accel, pml.frametime);
   const vel = length(ps.velocity);
   // slide along the ground plane

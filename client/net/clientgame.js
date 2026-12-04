@@ -28,6 +28,8 @@ export class ClientGame {
     this.onKick = opts.onKick || (() => {});
     this.onChat = opts.onChat || (() => {});
     this.onVotes = opts.onVotes || (() => {});           // intermission state (votes, ready flags, next map, time left)
+    this.onLobby = opts.onLobby || (() => {});           // the room's lobby (members, ready flags, leader, rules)
+    this.lobby = null;
     this.onMapChange = opts.onMapChange || (() => {});   // (msg) the server switched map/mode: load it, call setMap(), then sendLoaded()
     this.onWelcome = opts.onWelcome || (() => {});
     this.onSnap = opts.onSnap || (() => {});         // (snap) every snapshot on arrival, before its events are dispatched (demo recording)
@@ -60,8 +62,9 @@ export class ClientGame {
   close() { clearInterval(this.pingTimer); clearInterval(this.joinTimer); this.transport.close(); }
   ping() { this.transport.send({ t: MSG.PING, c: performance.now(), rtt: Math.round(this.clock.rtt) }); }
   // ---- intermission (end screen) ----
-  sendVote(v) { this.transport.send({ t: MSG.VOTE, ...(v.map != null ? { map: v.map } : {}), ...(v.mode != null ? { mode: v.mode } : {}) }); }
+  sendVote(v) { const m = { t: MSG.VOTE }; for (const k of ['map', 'mode', 'loadout', 'physics']) if (v[k] != null) m[k] = v[k]; this.transport.send(m); }
   sendReady(ready = true) { this.transport.send({ t: MSG.REMATCH, ready: !!ready }); }
+  sendBackToLobby() { this.transport.send({ t: MSG.REMATCH, lobby: true }); }
   sendPaint(p) { this.paint = p; this.paintSent = true; this.transport.send({ t: MSG.PAINT, s: p.s, d: p.d }); }
   sendLoaded() { this.transport.send({ t: MSG.LOADED, map: this.mapName }); }
 
@@ -106,8 +109,9 @@ export class ClientGame {
         if (this.paint && !this.spectator && !this.paintSent) { this.paintSent = true; this.transport.send({ t: MSG.PAINT, s: this.paint.s, d: this.paint.d }); }
         this.onWelcome(m);
         break;
-      case MSG.PAINT: if (Number.isInteger(m.id) && typeof m.d === 'string') this.paints.set(m.id, m.d ? { s: m.s, d: m.d } : null); break;
+      case MSG.PAINT: if (Number.isInteger(m.id) && typeof m.d === 'string') { this.paints.set(m.id, m.d ? { s: m.s, d: m.d } : null); if (this.lobby && this.lobby.open) this.onLobby(this.lobby); } break;
       case MSG.VOTES: this.votes = m; this.onVotes(m); break;
+      case MSG.LOBBY: this.lobby = m; this.onLobby(m); break;
       case MSG.MAPCHANGE: this.votes = null; this.awaitingMap = m.map; this.onMapChange(m); break; // snapshots of the new server game wait for setMap()
       case MSG.PONG: {
         const now = performance.now();
@@ -186,7 +190,7 @@ export class ClientGame {
       const i = this.pendingLocalEvents.findIndex((x) => x.seq === e.seq);
       if (i >= 0) { this.pendingLocalEvents.splice(i, 1); return; }
     }
-    if ((e.type === EV.JUMP || e.type === EV.LAND || e.type === EV.FOOTSTEP || e.type === EV.JUMPPAD || e.type === EV.WEAPON_CHANGE || e.type === EV.NOAMMO || e.type === EV.TELEPORT) && e.id === this.localId) return; // predicted locally
+    if ((e.type === EV.JUMP || e.type === EV.LAND || e.type === EV.FOOTSTEP || e.type === EV.JUMPPAD || e.type === EV.WEAPON_CHANGE || e.type === EV.NOAMMO || e.type === EV.RELOAD || e.type === EV.TELEPORT) && e.id === this.localId) return; // predicted locally
     this.onEvent(e, false);
   }
 
@@ -197,6 +201,8 @@ export class ClientGame {
     this.seq++;
     // vt: the server time whose remote positions we are showing right now (see renderTime); the server rewinds hitscan to it
     const cmd = { seq: this.seq, forward: input.forward, right: input.right, up: input.up, buttons: input.buttons, angles: [input.pitch, input.yaw, 0], weapon: input.weapon, vt: Math.round(this.renderTime()) };
+    // render smoothing: remember where this tick started, so localView can blend from it to the new position
+    this.viewFrom = copy(p.ps.origin); this.viewFromAt = performance.now();
     const events = this.game.runPlayerCommand(p, cmd, true);
     if (p.ps.stepTime) {
       const now = performance.now();
@@ -262,6 +268,14 @@ export class ClientGame {
     const p = this.predicted;
     if (!p) return null;
     const o = copy(p.ps.origin);
+    // The simulation moves the player 60 times a second; a display refreshing faster would show the motion in 60 Hz
+    // steps (judder on 120/144 Hz screens). Blend from where the latest tick started to where it ended over the tick's
+    // duration - at most one tick behind, never ahead of the simulation. Skipped across teleports / respawns.
+    if (this.viewFrom && !p.dead) {
+      const t = Math.min(1, Math.max(0, (now - this.viewFromAt) / TICK_MS));
+      const dx = o[0] - this.viewFrom[0], dy = o[1] - this.viewFrom[1], dz = o[2] - this.viewFrom[2];
+      if (dx * dx + dy * dy + dz * dz < 64 * 64) { o[0] = this.viewFrom[0] + dx * t; o[1] = this.viewFrom[1] + dy * t; o[2] = this.viewFrom[2] + dz * t; }
+    }
     if (this.errorOffset) {
       const t = (now - this.errorTime) / 100; // decay over 100 ms
       if (t >= 1) this.errorOffset = null;

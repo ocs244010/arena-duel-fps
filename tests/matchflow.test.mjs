@@ -53,7 +53,7 @@ test('session: match end opens the intermission with the scoreboard in the event
   assert.equal(end.scores[2].name, 'B'); assert.ok(end.duration >= 1000);
   const v = A.last(MSG.VOTES);
   assert.ok(v && v.open, 'intermission open');
-  assert.deepEqual(v.next, { map: 'testbox', mode: 'duel' });
+  assert.deepEqual(v.next, { map: 'testbox', mode: 'duel', loadout: 'all', physics: 'apex' });
   assert.equal(v.players[1].ready, false); assert.equal(v.players[2].ready, false);
   assert.ok(v.left > 29000 && v.left <= 30000, `auto restart in ${v.left} ms`);
   assert.equal(pb.frags, 0);
@@ -69,7 +69,7 @@ test('session: votes resolve (unanimous -> that map; split -> the first player w
   assert.equal(A.last(MSG.VOTES).players[2].map, 'yard');
   assert.equal(A.last(MSG.VOTES).next.map, 'yard', 'the only vote wins');
   A.onmessage({ t: MSG.VOTE, map: 'corridor', mode: 'arena' });
-  assert.deepEqual(A.last(MSG.VOTES).next, { map: 'corridor', mode: 'arena' }, 'split vote: the first player (host) wins');
+  assert.deepEqual(A.last(MSG.VOTES).next, { map: 'corridor', mode: 'arena', loadout: 'all', physics: 'apex' }, 'split vote: the first player (host) wins');
   B.onmessage({ t: MSG.VOTE, map: 'corridor' });
   assert.equal(B.last(MSG.VOTES).next.map, 'corridor', 'unanimous');
   // bogus picks are dropped

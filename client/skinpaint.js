@@ -4,7 +4,8 @@
 // How painting works: the model is posed once (arms slightly out) and every atlas texel is given the 3D point and normal
 // of the surface it covers (the triangles rasterised in atlas space). A brush dab at a point on the model then colours
 // every texel within the brush radius whose surface faces the same way - so strokes run across part seams and texel
-// borders as if painted on the surface itself. Left drag paints, right drag turns the model, the wheel zooms.
+// borders as if painted on the surface itself. Left drag paints, right drag turns the model, the wheel zooms toward
+// the cursor, middle drag (or Shift + right drag) slides the view; the front/back/left/right buttons reset it.
 import * as THREE from 'three';
 import { PlayerModel, PAINT_SIZE, paintTexture } from './render/playermodel.js';
 import { PAINT_MAX_CHARS } from '../shared/protocol.js';
@@ -12,6 +13,48 @@ import { PAINT_MAX_CHARS } from '../shared/protocol.js';
 const KEY = (skin) => 'arena-paint-' + skin;
 export function loadPaint(skin) { try { const d = localStorage.getItem(KEY(skin)); return d ? { s: skin, d } : null; } catch { return null; } }
 function storePaint(skin, d) { try { if (d) localStorage.setItem(KEY(skin), d); else localStorage.removeItem(KEY(skin)); return true; } catch { return false; } }
+// Saved drawings ("保存した絵"): any number of named drawings kept beside the one in use, each with a small 3D thumbnail,
+// so a new drawing never throws an old one away. [{ n: name, d: data URL, th: thumbnail data URL, t: time }], newest first.
+const GKEY = (skin) => 'arena-paint-gallery-' + skin;
+export const GALLERY_MAX = 30;
+export function loadGallery(skin) { try { const a = JSON.parse(localStorage.getItem(GKEY(skin)) || '[]'); return Array.isArray(a) ? a.filter((e) => e && typeof e.n === 'string' && typeof e.d === 'string') : []; } catch { return []; } }
+function storeGallery(skin, a) { try { localStorage.setItem(GKEY(skin), JSON.stringify(a)); return true; } catch { return false; } }
+// put a drawing on the character (the one sent to the others); '' clears it
+export function usePaint(skin, d) { return storePaint(skin, d || ''); }
+// save the drawing in use under a name (overwrites the same name); calls back with an error text or null
+export function saveToGallery(skin, color, name, cb, data) {
+  const cur = data ? { d: data } : loadPaint(skin);
+  if (!cur) return cb('まだ絵が描かれていません。先に「キャラに絵を描く」で描いてください');
+  const g = loadGallery(skin), over = g.some((e) => e.n === name);
+  if (!over && g.length >= GALLERY_MAX) return cb(`保存できるのは${GALLERY_MAX}枚までです。読み込みの一覧から、いらない絵を削除してください`);
+  const th = document.createElement('canvas'); th.width = 48; th.height = 64;
+  const put = (thumb) => {
+    const list = loadGallery(skin).filter((e) => e.n !== name); list.unshift({ n: name, d: cur.d, th: thumb, t: Date.now() });
+    cb(storeGallery(skin, list) ? null : '保存できませんでした（ブラウザの保存領域がいっぱいです）。いらない絵を削除してください', over);
+  };
+  if (!renderPreview(th, skin, color, { data: cur.d, done: () => put(th.toDataURL('image/png')) })) put('');
+}
+// a drawing file (a PNG written by 書き出す, possibly from another PC) -> a paint data URL; cb(err, url)
+export function readPaintFile(file, cb) {
+  if (!file || !/^image\/(png|webp|jpeg)$/.test(file.type)) return cb('絵のファイル（.png）を選んでください');
+  const fr = new FileReader();
+  fr.onerror = () => cb('ファイルを読めませんでした');
+  fr.onload = () => {
+    const im = new Image();
+    im.onerror = () => cb('絵のファイルとして読めませんでした');
+    im.onload = () => {
+      const c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d');
+      x.drawImage(im, 0, 0, S, S);
+      let url = c.toDataURL('image/png');
+      for (const q of [0.95, 0.85, 0.7]) { if (url.length <= PAINT_MAX_CHARS) break; url = c.toDataURL('image/webp', q); if (!url.startsWith('data:image/webp')) break; }
+      if (url.length > PAINT_MAX_CHARS) return cb('絵が細かすぎて読み込めません');
+      cb(null, url);
+    };
+    im.src = fr.result;
+  };
+  fr.readAsDataURL(file);
+}
+export function deleteFromGallery(skin, name) { return storeGallery(skin, loadGallery(skin).filter((e) => e.n !== name)); }
 
 const PALETTE = ['#111111', '#ffffff', '#7a7a7a', '#d02a2a', '#ff7a1a', '#ffd23a', '#3fbf3f', '#1f7a3a', '#2fd0d0', '#2f6fff', '#1f2f8a', '#8a3fd0', '#ff5ac8', '#8a5a2f', '#e8c49a', '#5a6a3a'];
 const S = PAINT_SIZE;
@@ -107,7 +150,7 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
   $('pe-undo').onclick = () => { const u = undo.pop(); if (!u) return; img.data.set(u); commit(); };
   $('pe-clear').onclick = () => { pushUndo(); img.data.fill(0); commit(); };
   const status = (t) => { $('pe-status').textContent = t || ''; };
-  status('左ドラッグで描く・右ドラッグで回転・ホイールで拡大');
+  status('左ドラッグで描く・右ドラッグで回転・ホイールでマウスの位置に拡大・中ボタン（またはShift+右）ドラッグで移動');
 
   // ---- painting ----
   const dab = (p, n) => {
@@ -147,13 +190,16 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
   };
   // camera orbit
   let yaw = 0.35, pitch = 0.12, dist = 150;
-  const target = new THREE.Vector3(0, 0, 3);
+  const HOME = new THREE.Vector3(0, 0, 3), target = HOME.clone();
+  const clampTarget = () => { target.x = Math.max(-30, Math.min(30, target.x)); target.y = Math.max(-30, Math.min(30, target.y)); target.z = Math.max(-28, Math.min(40, target.z)); };
   const placeCam = () => { camera.position.set(target.x + Math.cos(yaw) * Math.cos(pitch) * dist, target.y + Math.sin(yaw) * Math.cos(pitch) * dist, target.z + Math.sin(pitch) * dist); camera.lookAt(target); };
   let drag = null, last = null;
   canvas.oncontextmenu = (e) => e.preventDefault();
   canvas.onpointerdown = (e) => {
     canvas.setPointerCapture(e.pointerId);
-    if (e.button === 2 || e.button === 1) { drag = { kind: 'orbit', x: e.clientX, y: e.clientY }; return; }
+    // right drag turns the model; middle drag (or Shift + right drag) slides the view, so any spot can be brought to the middle
+    if (e.button === 1 || (e.button === 2 && e.shiftKey)) { drag = { kind: 'pan', x: e.clientX, y: e.clientY }; return; }
+    if (e.button === 2) { drag = { kind: 'orbit', x: e.clientX, y: e.clientY }; return; }
     if (e.button !== 0) return;
     const h = hitAt(e);
     if (!h) { if (tool === 'pen' || tool === 'eraser') { pushUndo(); drag = { kind: 'paint' }; last = null; } return; } // the stroke starts once it reaches the model
@@ -164,6 +210,12 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
   };
   canvas.onpointermove = (e) => {
     if (!drag) return;
+    if (drag.kind === 'pan') {
+      const r = canvas.getBoundingClientRect(), k = (2 * dist * Math.tan((camera.fov * Math.PI / 180) / 2)) / Math.max(1, r.height);
+      const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+      target.addScaledVector(right, -(e.clientX - drag.x) * k).addScaledVector(up, (e.clientY - drag.y) * k); clampTarget();
+      drag.x = e.clientX; drag.y = e.clientY; return;
+    }
     if (drag.kind === 'orbit') { yaw -= (e.clientX - drag.x) * 0.01; pitch = Math.max(-1.2, Math.min(1.2, pitch + (e.clientY - drag.y) * 0.01)); drag.x = e.clientX; drag.y = e.clientY; return; }
     const h = hitAt(e); if (!h) { last = null; return; }
     if (tool !== 'pen' && tool !== 'eraser') return;
@@ -174,8 +226,20 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
     last = h; commit();
   };
   canvas.onpointerup = () => { drag = null; last = null; };
-  canvas.onwheel = (e) => { e.preventDefault(); dist = Math.max(45, Math.min(260, dist * (e.deltaY > 0 ? 1.1 : 0.9))); };
-  document.querySelectorAll('#paint-editor [data-view]').forEach((b) => { b.onclick = () => { yaw = { front: 0, back: Math.PI, left: Math.PI / 2, right: -Math.PI / 2 }[b.dataset.view]; pitch = 0.1; }; });
+  // the wheel zooms toward the spot under the cursor (the model point, or the point at the view's depth), so you can
+  // zoom straight into a hand or the face; zooming all the way out drifts back to the whole body
+  canvas.onwheel = (e) => {
+    e.preventDefault();
+    const nd = Math.max(14, Math.min(260, dist * (e.deltaY > 0 ? 1.12 : 0.88)));
+    const f = nd / dist;
+    const h = hitAt(e);
+    let pt = h ? h.p : null;
+    if (!pt) { pt = new THREE.Vector3(); ray.ray.at(camera.position.distanceTo(target), pt); }
+    target.lerp(pt, 1 - f); // keeps the spot under the cursor fixed while dist scales by f
+    if (f > 1 && nd > 120) target.lerp(HOME, Math.min(1, (nd - 120) / 140));
+    dist = nd; clampTarget();
+  };
+  document.querySelectorAll('#paint-editor [data-view]').forEach((b) => { b.onclick = () => { yaw = { front: 0, back: Math.PI, left: Math.PI / 2, right: -Math.PI / 2 }[b.dataset.view]; pitch = 0.1; target.copy(HOME); dist = 150; }; });
   const onKey = (e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); }
     else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); $('pe-undo').onclick(); }
@@ -215,4 +279,48 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
   $('pe-save').onclick = () => close(true);
   $('pe-cancel').onclick = () => close(false);
   ed = { close };
+}
+
+// ---- menu preview: the model with its saved paint, drawn once into a small 2D canvas ----
+// A small WebGL renderer of its own (kept between calls), rendered and copied right away; returns false when WebGL is
+// unavailable so the caller keeps its flat drawing.
+let previewRenderer = null, previewTicket = 0;
+export function renderPreview(canvas, skin, color, opts = {}) {
+  // opts.data: draw this drawing instead of the one in use (gallery thumbnails); opts.done: called once drawn
+  const thumb = opts.data !== undefined, ticket = thumb ? 0 : ++previewTicket;
+  try {
+    if (!previewRenderer) {
+      previewRenderer = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), antialias: true, alpha: true });
+      previewRenderer.outputColorSpace = THREE.SRGBColorSpace; previewRenderer.setClearColor(0x000000, 0);
+    }
+  } catch { return false; }
+  const draw = (img) => {
+    if (!thumb && ticket !== previewTicket) return;
+    const W = canvas.width, H = canvas.height, k = 3, r = previewRenderer;
+    r.setPixelRatio(1); r.setSize(W * k, H * k, false);
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a3328, 1.6));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(60, -40, 90); scene.add(sun);
+    const back = new THREE.DirectionalLight(0xb0c0ff, 0.7); back.position.set(-70, 50, 30); scene.add(back);
+    const model = new PlayerModel(scene, color, skin, 0);
+    model.shadow.visible = false;
+    model.armR.rotation.set(-0.1, 0, 0); model.armL.rotation.set(0.1, 0, 0);
+    model.root.rotation.z = -0.35; // turned a little, so it reads as 3D
+    let tex = null;
+    if (img) { tex = paintTexture(img); model.setPaintTexture(tex, skin); }
+    model.root.updateMatrixWorld(true);
+    const camera = new THREE.PerspectiveCamera(30, W / H, 1, 1000); camera.up.set(0, 0, 1);
+    camera.position.set(135, 0, 8); camera.lookAt(0, 0, 6);
+    r.render(scene, camera);
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(W / 2, H - H / 16, W * 0.27, H * 0.047, 0, 0, Math.PI * 2); ctx.fill(); // blob shadow
+    ctx.drawImage(r.domElement, 0, 0, W, H);
+    model.setPaintTexture(null, null); if (tex) tex.dispose(); model.dispose(); r.renderLists.dispose();
+    if (opts.done) opts.done();
+  };
+  const saved = thumb ? (opts.data ? { d: opts.data } : null) : loadPaint(skin);
+  if (saved) { const im = new Image(); im.onload = () => draw(im); im.onerror = () => draw(null); im.src = saved.d; }
+  else draw(null);
+  return true;
 }

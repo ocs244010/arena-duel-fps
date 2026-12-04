@@ -12,6 +12,10 @@ export const MSG = {
   // PAINT: the player's own drawing over their skin. Client -> server { s: skin, d: image data URL | '' }; the server
   // relays it to everyone else as { id, s, d } (and hands every earlier one to a client that joins later).
   PAINT: 'paint',
+  // LOBBY (server -> client): the room's lobby before a match - { open, leader, players: [{ id, name, ready }], map, mode,
+  // rules }. While open the match is held; members toggle ready with REMATCH, and when every member but the leader is
+  // ready (two players or more) the match starts.
+  LOBBY: 'lobby',
 };
 export const PAINT_MAX_CHARS = 60000; // one DataChannel message must stay well under the browsers' size limit
 export function validPaint(s, d, skins) {
