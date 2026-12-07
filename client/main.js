@@ -80,10 +80,9 @@ for (const s of PLAYER_SKINS) { const o = document.createElement('option'); o.va
 PLAYER_COLORS.forEach((c, i) => { const d = document.createElement('span'); d.className = 'sw'; d.title = COLOR_JA[c.name] || c.name; d.style.setProperty('--c', hexCss(c.hex)); d.onclick = () => { settings.color = i; save(); refreshIdentity(); }; $('colors').appendChild(d); });
 $('skin').onchange = (e) => { settings.skin = e.target.value; save(); refreshIdentity(); };
 // home: the character (click it or 更衣室) -> the 更衣室 with drawing / loading / saving
-$('btn-wardrobe').onclick = () => { $('wardrobe').classList.remove('hidden'); };
+$('btn-wardrobe').onclick = () => { $('wardrobe').classList.remove('hidden'); galList(); };
 $('skin-preview').onclick = () => $('btn-wardrobe').click();
 $('wr-close').onclick = () => { $('wardrobe').classList.add('hidden'); };
-$('wr-preview').onclick = () => $('btn-paint').click();
 $('name').addEventListener('input', () => { $('cc-name').textContent = ($('name').value || '').trim() || 'プレイヤー'; });
 // ---- home screen: ひとりで / みんなと / 設定 open their own screens; 戻る comes back ----
 let viewBeforeMatchMenu = null;
@@ -106,6 +105,12 @@ function refreshIdentity() {
 $('btn-paint').onclick = () => openPaintEditor({ skin: settings.skin, skinName: 'キャラ', color: PLAYER_COLORS[settings.color].hex, onClose: (saved) => {
   refreshIdentity();
   if (saved && cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
+  // 保存して閉じる also files the drawing in the saved list below (unless the very same drawing is there already)
+  const cur = saved && loadPaint(settings.skin);
+  if (cur && !loadGallery(settings.skin).some((x) => x.d === cur.d)) {
+    const name = galNext();
+    saveToGallery(settings.skin, PLAYER_COLORS[settings.color].hex, name, (err) => { galMsg(err ? '一覧への保存はできませんでした: ' + err : `「${name}」として一覧に保存しました`); galList(); }, cur.d);
+  }
 } });
 // saved drawings: 名前をつけて保存 keeps the drawing in use under a name, 読み込み lists them to put one back on
 const galMsg = (t) => { $('paint-note').textContent = t; };
@@ -120,7 +125,7 @@ $('gal-ok').onclick = () => {
   saveToGallery(settings.skin, PLAYER_COLORS[settings.color].hex, name, (err, over) => {
     if (err) { galMsg(err); return; }
     $('gal-save').classList.add('hidden'); galMsg(over ? `「${name}」を上書き保存しました` : `「${name}」として保存しました`);
-    if (!$('gal-load').classList.contains('hidden')) galList();
+    galList();
   });
 };
 $('gal-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('gal-ok').onclick(); } };
@@ -168,7 +173,6 @@ function galList() {
     row.append(use, del); it.append(im, n, row, row2); box.appendChild(it);
   }
 }
-$('btn-gal-list').onclick = () => { $('gal-save').classList.add('hidden'); const p = $('gal-load'); p.classList.toggle('hidden'); if (!p.classList.contains('hidden')) galList(); };
 // 読み込み: a drawing file written by 書き出す (e.g. on another PC) goes onto the character and into this PC's list
 $('btn-gal-load').onclick = () => { $('gal-file').value = ''; $('gal-file').click(); };
 $('gal-file').onchange = (ev) => {
@@ -185,7 +189,7 @@ $('gal-file').onchange = (ev) => {
     if (g.some((e) => e.n === name && e.d !== url)) { let i = 2; while (g.some((e) => e.n === `${name}(${i})`)) i++; name = `${name}(${i})`; }
     saveToGallery(settings.skin, PLAYER_COLORS[settings.color].hex, name, (e2) => {
       galMsg(e2 ? `「${name}」をキャラに付けました（一覧への保存はできませんでした: ${e2}）` : `「${name}」を読み込んでキャラに付けました（このパソコンの「保存した絵」にも入りました）`);
-      if (!$('gal-load').classList.contains('hidden')) galList();
+      galList();
     }, url);
     });
   });
@@ -206,7 +210,6 @@ async function exportPaint(name, url) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   galMsg(`「${filename}」を書き出しました。別のパソコンでは「読み込み」でこのファイルを選んでください`);
 }
-$('gal-load-x').onclick = () => $('gal-load').classList.add('hidden');
 // Menu preview: a small 2D figure of the character (the plain body: the same silhouette as the 3D model).
 function drawSkinPreview(canvas, skin, colorHex) {
   const ctx = canvas.getContext('2d'), pal = SKIN_PALETTE[skin] || SKIN_PALETTE.plain;

@@ -323,7 +323,7 @@ summary.sec-h { display: list-item; }
 .wr-title { font-size: 26px; font-weight: 900; letter-spacing: 6px; color: #fff; }
 .wr-head button { padding: 8px 18px; }
 #wardrobe .ident { display: flex; gap: 18px; align-items: center; }
-#wardrobe #wr-preview { flex: 0 0 210px; width: 210px; height: 280px; background: radial-gradient(ellipse at 50% 45%, #26314a, #0c111b 75%); border: 2px solid #4a5670; border-radius: 8px; cursor: pointer; }
+#wardrobe #wr-preview { flex: 0 0 210px; width: 210px; height: 280px; background: radial-gradient(ellipse at 50% 45%, #26314a, #0c111b 75%); border: 2px solid #4a5670; border-radius: 8px; }
 #wardrobe .ident-col { flex: 1; min-width: 0; }
 #wardrobe .row { display: flex; gap: 6px; margin: 8px 0; }
 #wardrobe .row button { flex: 1; }

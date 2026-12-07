@@ -253,7 +253,10 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
   const frame = () => {
     raf = requestAnimationFrame(frame);
     const w = canvas.clientWidth, h = canvas.clientHeight;
-    if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) { renderer.setSize(w, h, false); camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix(); }
+    if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) renderer.setSize(w, h, false);
+    // the camera is new each time the editor opens: always match its aspect to the canvas (the renderer may already
+    // have the right size from last time, which used to leave a reopened editor stretched)
+    const asp = w / Math.max(1, h); if (Math.abs(camera.aspect - asp) > 1e-4) { camera.aspect = asp; camera.updateProjectionMatrix(); }
     placeCam(); renderer.render(scene, camera);
   };
   frame();

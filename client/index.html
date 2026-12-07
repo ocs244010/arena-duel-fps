@@ -84,7 +84,6 @@
           <span class="gone"><span id="colors" class="palette"></span><span id="color-name"></span></span>
           <div class="row"><button id="btn-paint">キャラに絵を描く</button></div>
           <div class="row gal-btns"><button id="btn-gal-load" title="別のパソコンで書き出した絵のファイルを読み込む">読み込み</button><button id="btn-gal-save" title="このパソコンに保存">名前をつけて保存</button></div>
-          <div class="row gal-btns"><button id="btn-gal-list">保存した絵を見る</button></div>
           <input id="gal-file" type="file" accept="image/png,image/webp,.png" class="gone">
           <span id="paint-note" class="blurb"></span>
         </div>
@@ -92,8 +91,8 @@
       <div id="gal-save" class="gal-panel hidden">
         <div class="row"><input id="gal-name" type="text" maxlength="20" placeholder="絵の名前"><button id="gal-ok" class="primary">保存</button><button id="gal-save-x">やめる</button></div>
       </div>
-      <div id="gal-load" class="gal-panel hidden">
-        <div class="gal-head"><span>このパソコンに保存した絵（「使う」でキャラに付く・「書き出す」で別のパソコン用のファイルにする）</span><button id="gal-load-x">閉じる</button></div>
+      <div id="gal-load" class="gal-panel">
+        <div class="gal-head"><span>保存した絵（「使う」でキャラに付く・「書き出す」で別のパソコン用のファイルにする）</span></div>
         <div id="gal-list"></div>
       </div>
   </div>
@@ -210,7 +209,7 @@
       <div class="pe-tools"><button data-view="front">前</button><button data-view="back">後ろ</button><button data-view="left">左</button><button data-view="right">右</button></div>
     </div>
     <div class="pe-tools"><button id="pe-undo">元に戻す</button><button id="pe-clear">全部消す</button></div>
-    <p class="pe-help">左ドラッグで描く ・ 右ドラッグで回転 ・ ホイールでマウスの位置に拡大縮小 ・ 中ボタン（またはShift+右）ドラッグで画面を移動 ・ 前・後ろなどのボタンで元の位置に ・ Ctrl+Zで元に戻す<br>パーツ塗り: クリックした部品（腕・胸など）をまるごと塗る<br>「保存して閉じる」の絵がキャラに付き、対戦相手と観戦者にも見えます。設定画面の「名前をつけて保存」で何枚でも残せます</p>
+    <p class="pe-help">左ドラッグで描く ・ 右ドラッグで回転 ・ ホイールでマウスの位置に拡大縮小 ・ 中ボタン（またはShift+右）ドラッグで画面を移動 ・ 前・後ろなどのボタンで元の位置に ・ Ctrl+Zで元に戻す<br>パーツ塗り: クリックした部品（腕・胸など）をまるごと塗る<br>「保存して閉じる」の絵がキャラに付き、対戦相手と観戦者にも見えます。更衣室の「保存した絵」の一覧にも自動で入ります</p>
     <div id="pe-status"></div>
     <div class="pe-tools pe-end"><button id="pe-save" class="primary">保存して閉じる</button><button id="pe-cancel">閉じる</button></div>
   </div>
