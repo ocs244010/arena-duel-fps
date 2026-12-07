@@ -307,3 +307,52 @@ summary.sec-h { display: list-item; }
 #god-back { position: fixed; top: 96px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 8px 18px; font-size: 14px; }
 #god-back.hidden { display: none; }
 #spec-msg.god { bottom: 22px; }
+
+/* ---- home: your character standing on the right (name above, 更衣室 below), like a game title screen ---- */
+#char-card { position: absolute; right: 7vw; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; z-index: 2; }
+#char-card .cc-name { font-size: 20px; font-weight: 800; letter-spacing: 2px; color: #fff; text-shadow: 0 2px 0 #000, 0 0 10px rgba(0,0,0,0.8); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#char-card #skin-preview { width: 180px; height: 240px; background: none; border: none; cursor: pointer; filter: drop-shadow(0 10px 18px rgba(0,0,0,0.6)); }
+#char-card .cc-btn { min-width: 120px; padding: 12px 18px; font-size: 16px; font-weight: 800; letter-spacing: 2px; color: #fff; background: #2f9a3e; border: 3px solid #1d6a28; box-shadow: inset 0 -4px 0 #1d6a28, 0 0 0 2px #0a0d14; border-radius: 4px; cursor: pointer; }
+#char-card .cc-btn:hover { background: #38b04a; }
+@media (max-width: 1150px) { #char-card { position: static; transform: none; margin: 16px auto 8px; flex-shrink: 0; } #menu { flex-direction: column; justify-content: flex-start; overflow-y: auto; } #menu .panel { flex-shrink: 0; max-height: none; margin-bottom: 16px; } }
+/* 更衣室: the big preview with drawing / loading / saving */
+#wardrobe { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: rgba(3,5,10,0.7); }
+#wardrobe.hidden { display: none; }
+.wr-panel { width: 560px; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); overflow-y: auto; background: rgba(12,16,26,0.97); border: 2px solid #3a4560; border-radius: 10px; padding: 18px 22px; box-shadow: 0 30px 80px rgba(0,0,0,0.7); }
+.wr-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.wr-title { font-size: 26px; font-weight: 900; letter-spacing: 6px; color: #fff; }
+.wr-head button { padding: 8px 18px; }
+#wardrobe .ident { display: flex; gap: 18px; align-items: center; }
+#wardrobe #wr-preview { flex: 0 0 210px; width: 210px; height: 280px; background: radial-gradient(ellipse at 50% 45%, #26314a, #0c111b 75%); border: 2px solid #4a5670; border-radius: 8px; cursor: pointer; }
+#wardrobe .ident-col { flex: 1; min-width: 0; }
+#wardrobe .row { display: flex; gap: 6px; margin: 8px 0; }
+#wardrobe .row button { flex: 1; }
+#wardrobe .blurb { display: block; font-size: 12px; opacity: 0.65; }
+#wardrobe .gal-panel .row { flex-wrap: wrap; }
+@media (max-width: 600px) { #wardrobe .ident { flex-direction: column; } }
+.wr-head button { flex: 0 0 auto; width: auto; }
+
+/* ---- home screen in a title-screen style: a big logo and three big stone buttons (ひとりで / みんなと / 設定),
+   each opening its own screen with a 戻る button ---- */
+#menu { background: radial-gradient(ellipse at 50% 20%, #33506e 0%, #1a2636 45%, #070a10 100%); }
+#menu .mc-logo { text-align: center; font-size: 54px; letter-spacing: 6px; color: #e9e6df; text-shadow: 0 3px 0 #8a857a, 0 6px 0 #4a463f, 0 8px 0 #1c1a17, 0 12px 18px rgba(0,0,0,0.7); margin: 4px 0 2px; }
+#menu .sub.v-home { text-align: center; font-size: 13px; letter-spacing: 3px; color: #ffe25a; opacity: 1; transform: rotate(-4deg); margin: 0 0 22px; text-shadow: 0 2px 0 #3a3000; }
+.home-btns { display: flex; flex-direction: column; gap: 12px; margin: 10px auto 8px; width: 100%; }
+.mc-btn { width: 100%; padding: 16px; font-size: 20px; font-weight: 800; letter-spacing: 6px; color: #fff; text-shadow: 0 2px 0 #333; background: linear-gradient(#8c8c8c, #6e6e6e); border: 3px solid #1a1a1a; box-shadow: inset 2px 2px 0 #b8b8b8, inset -2px -4px 0 #4a4a4a; border-radius: 2px; cursor: pointer; }
+.mc-btn:hover { background: linear-gradient(#8aa0d8, #6a7fb8); box-shadow: inset 2px 2px 0 #c0d0ff, inset -2px -4px 0 #3c4c80; }
+.view-bar { display: flex; align-items: center; gap: 12px; margin: 6px 0 4px; }
+.view-bar .view-back { flex: 0 0 auto; width: auto; padding: 8px 16px; }
+.view-bar .view-title { font-size: 18px; font-weight: 800; letter-spacing: 4px; }
+/* which parts each screen shows */
+#menu[data-view="home"] .view-bar, #menu:not([data-view="home"]) .v-home { display: none !important; }
+#menu:not([data-view="solo"]) .v-solo:not(.v-multi):not(.v-settings),
+#menu:not([data-view="multi"]) .v-multi:not(.v-settings),
+#menu:not([data-view="settings"]) .v-settings:not(.v-multi) { display: none !important; }
+#menu:not([data-view="multi"]):not([data-view="settings"]) .v-multi.v-settings { display: none !important; }
+#menu[data-view="settings"] #settings > summary { display: none; }
+/* in a match (Esc): resume / quit, then the settings */
+#menu.in-match .home-btns, #menu.in-match .view-bar, #menu.in-match .sub.v-home { display: none !important; }
+#menu.in-match #char-card { display: none; }
+#menu[data-view="home"] .panel { background: none; border-color: transparent; box-shadow: none; width: 560px; }
+#menu[data-view="home"] .mc-logo { font-size: 58px; }
+#menu .mc-logo { white-space: nowrap; }

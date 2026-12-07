@@ -289,7 +289,8 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
 let previewRenderer = null, previewTicket = 0;
 export function renderPreview(canvas, skin, color, opts = {}) {
   // opts.data: draw this drawing instead of the one in use (gallery thumbnails); opts.done: called once drawn
-  const thumb = opts.data !== undefined, ticket = thumb ? 0 : ++previewTicket;
+  // one pending draw per canvas: a newer request for the same canvas wins (the home and 更衣室 previews draw together)
+  const thumb = opts.data !== undefined, ticket = thumb ? 0 : (canvas._previewTicket = ++previewTicket);
   try {
     if (!previewRenderer) {
       previewRenderer = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), antialias: true, alpha: true });
@@ -297,7 +298,7 @@ export function renderPreview(canvas, skin, color, opts = {}) {
     }
   } catch { return false; }
   const draw = (img) => {
-    if (!thumb && ticket !== previewTicket) return;
+    if (!thumb && ticket !== canvas._previewTicket) return;
     const W = canvas.width, H = canvas.height, k = 3, r = previewRenderer;
     r.setPixelRatio(1); r.setSize(W * k, H * k, false);
     const scene = new THREE.Scene();
@@ -315,7 +316,7 @@ export function renderPreview(canvas, skin, color, opts = {}) {
     camera.position.set(135, 0, 8); camera.lookAt(0, 0, 6);
     r.render(scene, camera);
     const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, W, H);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(W / 2, H - H / 16, W * 0.27, H * 0.047, 0, 0, Math.PI * 2); ctx.fill(); // blob shadow
     ctx.drawImage(r.domElement, 0, 0, W, H);
     model.setPaintTexture(null, null); if (tex) tex.dispose(); model.dispose(); r.renderLists.dispose();

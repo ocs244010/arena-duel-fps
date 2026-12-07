@@ -79,11 +79,26 @@ if (!Number.isInteger(settings.color) || !PLAYER_COLORS[settings.color]) setting
 for (const s of PLAYER_SKINS) { const o = document.createElement('option'); o.value = s; o.textContent = SKIN_JA[s] || (s[0].toUpperCase() + s.slice(1)); $('skin').appendChild(o); }
 PLAYER_COLORS.forEach((c, i) => { const d = document.createElement('span'); d.className = 'sw'; d.title = COLOR_JA[c.name] || c.name; d.style.setProperty('--c', hexCss(c.hex)); d.onclick = () => { settings.color = i; save(); refreshIdentity(); }; $('colors').appendChild(d); });
 $('skin').onchange = (e) => { settings.skin = e.target.value; save(); refreshIdentity(); };
+// home: the character (click it or 更衣室) -> the 更衣室 with drawing / loading / saving
+$('btn-wardrobe').onclick = () => { $('wardrobe').classList.remove('hidden'); };
+$('skin-preview').onclick = () => $('btn-wardrobe').click();
+$('wr-close').onclick = () => { $('wardrobe').classList.add('hidden'); };
+$('wr-preview').onclick = () => $('btn-paint').click();
+$('name').addEventListener('input', () => { $('cc-name').textContent = ($('name').value || '').trim() || 'プレイヤー'; });
+// ---- home screen: ひとりで / みんなと / 設定 open their own screens; 戻る comes back ----
+let viewBeforeMatchMenu = null;
+const VIEW_TITLE = { solo: 'ひとりで', multi: 'みんなと', settings: '設定' };
+function setView(v) { $('menu').dataset.view = v; $('menu').querySelector('.view-title').textContent = VIEW_TITLE[v] || ''; const pn = $('menu').querySelector('.panel'); if (pn) pn.scrollTop = 0; }
+setView('home');
+for (const b of document.querySelectorAll('#menu [data-go]')) b.onclick = () => setView(b.dataset.go);
+$('menu').querySelector('.view-back').onclick = () => setView('home');
 function refreshIdentity() {
   $('skin').value = settings.skin; $('skin-blurb').textContent = SKIN_BLURB[settings.skin] || '';
   [...$('colors').children].forEach((d, i) => d.classList.toggle('on', i === settings.color));
   $('color-name').textContent = COLOR_JA[PLAYER_COLORS[settings.color].name] || PLAYER_COLORS[settings.color].name;
-  drawSkinPreview($('skin-preview'), settings.skin, PLAYER_COLORS[settings.color].hex);
+  drawSkinPreview($('wr-preview'), settings.skin, PLAYER_COLORS[settings.color].hex);
+  renderPreview($('wr-preview'), settings.skin, PLAYER_COLORS[settings.color].hex);
+  $('cc-name').textContent = ($('name').value || '').trim() || 'プレイヤー';
   renderPreview($('skin-preview'), settings.skin, PLAYER_COLORS[settings.color].hex); // the 3D model with your drawing (the flat figure stays if WebGL fails)
   $('paint-note').textContent = loadPaint(settings.skin) ? '描いた絵があります' : '';
 }
@@ -109,6 +124,15 @@ $('gal-ok').onclick = () => {
   });
 };
 $('gal-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('gal-ok').onclick(); } };
+// before another drawing replaces the one on the character: if that one is not in the saved list yet, keep it there
+// as 「自動保存（前の絵）」 (one slot, overwritten each time), so pressing 使う / 読み込み by mistake loses nothing.
+// cb(err, savedName) - err when it could not be kept (the list is full)
+const AUTO_NAME = '自動保存（前の絵）';
+function keepCurrent(cb) {
+  const cur = loadPaint(settings.skin);
+  if (!cur || loadGallery(settings.skin).some((x) => x.d === cur.d)) return cb(null, null);
+  saveToGallery(settings.skin, PLAYER_COLORS[settings.color].hex, AUTO_NAME, (err) => cb(err, err ? null : AUTO_NAME), cur.d);
+}
 function galList() {
   const g = loadGallery(settings.skin), box = $('gal-list'); box.innerHTML = '';
   if (!g.length) { const d = document.createElement('div'); d.className = 'gal-empty'; d.textContent = 'まだありません。「名前をつけて保存」で保存した絵がここに並びます'; box.appendChild(d); return; }
@@ -119,9 +143,20 @@ function galList() {
     const row = document.createElement('div'); row.className = 'row';
     const use = document.createElement('button'); use.textContent = '使う';
     use.onclick = () => {
-      if (!usePaint(settings.skin, e.d)) { galMsg('読み込めませんでした（ブラウザの保存領域が使えません）'); return; }
-      refreshIdentity(); galMsg(`「${e.n}」をキャラに付けました`);
-      if (cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
+      const apply = (kept) => {
+        if (!usePaint(settings.skin, e.d)) { galMsg('読み込めませんでした（ブラウザの保存領域が使えません）'); return; }
+        refreshIdentity(); galMsg(`「${e.n}」をキャラに付けました` + (kept ? `。前の絵は「${kept}」として一覧に残しました` : ''));
+        if (cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
+        if (kept) galList();
+      };
+      if (use.dataset.arm) { delete use.dataset.arm; apply(null); return; } // confirmed: replace without keeping
+      keepCurrent((err, kept) => {
+        if (!err) { apply(kept); return; }
+        // the list is full, so the current drawing cannot be kept: ask once more before throwing it away
+        use.dataset.arm = '1'; use.textContent = '本当に？'; use.classList.add('arm');
+        galMsg('今キャラに付いている絵は保存されていません（一覧がいっぱいです）。もう一度押すと消えて入れ替わります');
+        setTimeout(() => { if (use.isConnected) { delete use.dataset.arm; use.textContent = '使う'; use.classList.remove('arm'); } }, 4000);
+      });
     };
     const del = document.createElement('button'); del.textContent = '削除';
     del.onclick = () => {
@@ -140,6 +175,8 @@ $('gal-file').onchange = (ev) => {
   const f = ev.target.files && ev.target.files[0]; if (!f) return;
   readPaintFile(f, (err, url) => {
     if (err) { galMsg(err); return; }
+    keepCurrent((e0) => {
+    if (e0) { galMsg('今キャラに付いている絵を残せないので読み込みをやめました（一覧がいっぱいです）。いらない絵を削除してください'); return; }
     if (!usePaint(settings.skin, url)) { galMsg('読み込めませんでした（ブラウザの保存領域が使えません）'); return; }
     refreshIdentity();
     if (cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
@@ -150,6 +187,7 @@ $('gal-file').onchange = (ev) => {
       galMsg(e2 ? `「${name}」をキャラに付けました（一覧への保存はできませんでした: ${e2}）` : `「${name}」を読み込んでキャラに付けました（このパソコンの「保存した絵」にも入りました）`);
       if (!$('gal-load').classList.contains('hidden')) galList();
     }, url);
+    });
   });
 };
 // 書き出す: the drawing as a .png file to carry to another PC (artifact viewer: the downloads capability; elsewhere a plain link)
@@ -171,7 +209,8 @@ async function exportPaint(name, url) {
 $('gal-load-x').onclick = () => $('gal-load').classList.add('hidden');
 // Menu preview: a small 2D figure of the character (the plain body: the same silhouette as the 3D model).
 function drawSkinPreview(canvas, skin, colorHex) {
-  const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, pal = SKIN_PALETTE[skin] || SKIN_PALETTE.plain;
+  const ctx = canvas.getContext('2d'), pal = SKIN_PALETTE[skin] || SKIN_PALETTE.plain;
+  ctx.setTransform(canvas.width / 96, 0, 0, canvas.height / 128, 0, 0); const W = 96, H = 128; // drawn on a 96x128 grid, scaled to the canvas
   const rgb = (c, k = 1) => `rgb(${c.map((v) => Math.round(Math.min(1, v * k) * 255)).join(',')})`;
   const col = hexCss(colorHex);
   ctx.clearRect(0, 0, W, H);
@@ -539,7 +578,7 @@ function lobbyUpdate(game, m) {
 // The Input object is created once (its document listeners live for the page) and used by the live game.
 function ensureInput() {
   const firstTime = !input;
-  input = input || new Input(canvas, { sensitivity: settings.sens, bindings: settings.keys, requireLock: !noLock, keysAllowed: () => running && $('menu').classList.contains('hidden') && !hud.endVisible && !lobbyOpen(), onLockChange: (locked) => { $('click-to-play').classList.toggle('hidden', locked || !running || noLock || !$('menu').classList.contains('hidden') || hud.endVisible || lobbyOpen() || !!(cg && cg.spectator && !cg.joinedAsSpectator)); }, onEscape: () => { if (running && !hud.endVisible && !lobbyOpen()) { $('menu').classList.remove('hidden'); $('menu').classList.add('in-match'); quitArm(false); menuOpenedAt = performance.now(); $('click-to-play').classList.add('hidden'); status('メニューを開いています（試合は続いています）。設定を変えたら「試合に戻る」かEscで戻れます'); } }, onScoreboard: (s) => hud.scoreboard(s, cg), currentWeapon: () => cg && cg.predicted ? cg.predicted.weapon : 0, hasWeapon: (w) => cg && cg.predicted ? (cg.predicted.weapons & (1 << w)) !== 0 : true });
+  input = input || new Input(canvas, { sensitivity: settings.sens, bindings: settings.keys, requireLock: !noLock, keysAllowed: () => running && $('menu').classList.contains('hidden') && !hud.endVisible && !lobbyOpen(), onLockChange: (locked) => { $('click-to-play').classList.toggle('hidden', locked || !running || noLock || !$('menu').classList.contains('hidden') || hud.endVisible || lobbyOpen() || !!(cg && cg.spectator && !cg.joinedAsSpectator)); }, onEscape: () => { if (running && !hud.endVisible && !lobbyOpen()) { viewBeforeMatchMenu = $('menu').dataset.view; setView('settings'); $('menu').classList.remove('hidden'); $('menu').classList.add('in-match'); quitArm(false); menuOpenedAt = performance.now(); $('click-to-play').classList.add('hidden'); status('メニューを開いています（試合は続いています）。設定を変えたら「試合に戻る」かEscで戻れます'); } }, onScoreboard: (s) => hud.scoreboard(s, cg), currentWeapon: () => cg && cg.predicted ? cg.predicted.weapon : 0, hasWeapon: (w) => cg && cg.predicted ? (cg.predicted.weapons & (1 << w)) !== 0 : true });
   input.sensitivity = settings.sens;
   if (firstTime && isTouch) setupTouchControls(input, hud);
   return input;
@@ -548,7 +587,7 @@ const connectHandler = $('btn-connect').onclick; // CONNECT starts a session; du
 // Esc in a match opens the menu (settings stay usable); "試合に戻る" or Esc again closes it and recaptures the mouse
 let menuOpenedAt = 0;
 document.addEventListener('keydown', (e) => { if (e.code !== 'Escape' || listening || !running || !$('menu').classList.contains('in-match') || $('menu').classList.contains('hidden')) return; if (performance.now() - menuOpenedAt < 400) return; e.preventDefault(); resumeHandler(); });
-const resumeHandler = () => { if (running && cg) { $('menu').classList.remove('in-match'); $('menu').classList.add('hidden'); if (!noLock) input.lock(); input.onLockChange(input.locked); audio.resume(); } };
+const resumeHandler = () => { if (running && cg) { $('menu').classList.remove('in-match'); if (viewBeforeMatchMenu) { setView(viewBeforeMatchMenu); viewBeforeMatchMenu = null; } $('menu').classList.add('hidden'); if (!noLock) input.lock(); input.onLockChange(input.locked); audio.resume(); } };
 // Server-driven map / mode change (after a map vote): reload the renderer and HUD for the new map, rebuild the client
 // game, then report LOADED so the server can release the countdown. Snapshots that arrive meanwhile belong to the
 // new server game and are only applied once the client game matches it (setMap), which is why this is sequential.
@@ -612,7 +651,7 @@ function quitArm(on) {
   b.textContent = on ? (host ? 'もう一度押すとやめます（相手との接続も切れます）' : 'もう一度押すとやめます') : (host && !$('menu').classList.contains('in-match') ? '部屋を閉じてホームに戻る' : 'やめてホームに戻る');
 }
 $('btn-quit').onclick = () => { if (!$('btn-quit').classList.contains('confirm')) { quitArm(true); return; } quitArm(false); stop('ホームに戻りました'); };
-function stop(reason) { if (!running && !cg && !host) return; running = false; updateGodLabels(false); $('god-back').classList.add('hidden'); if (renderer) { renderer.overviewClip = null; renderer.hideId = null; } $('lobby').classList.add('hidden'); lobbyState = null; lobbyCards.clear(); $('menu').classList.remove('in-match', 'running'); specId = null; if (renderer) renderer.freeCamera = null; hud.spectating(null); hud.hide(); $('menu').classList.remove('hidden'); $('click-to-play').classList.add('hidden'); $('btn-connect').onclick = connectHandler; status(reason); const c = cg, h = host; cg = null; host = null; if (c) c.close(); if (h) h.close(); }
+function stop(reason) { if (!running && !cg && !host) return; running = false; updateGodLabels(false); $('god-back').classList.add('hidden'); if (renderer) { renderer.overviewClip = null; renderer.hideId = null; } $('lobby').classList.add('hidden'); lobbyState = null; lobbyCards.clear(); $('menu').classList.remove('in-match', 'running'); if (viewBeforeMatchMenu) { setView(viewBeforeMatchMenu); viewBeforeMatchMenu = null; } specId = null; if (renderer) renderer.freeCamera = null; hud.spectating(null); hud.hide(); $('menu').classList.remove('hidden'); $('click-to-play').classList.add('hidden'); $('btn-connect').onclick = connectHandler; status(reason); const c = cg, h = host; cg = null; host = null; if (c) c.close(); if (h) h.close(); }
 
 function onEvent(e, predicted) {
   if (!cg) return;
