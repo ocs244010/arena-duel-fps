@@ -256,3 +256,54 @@ summary.sec-h { display: list-item; }
 
 /* the match's rules (host's choice), shown to everyone when joining and after a change */
 #rules-info { position: absolute; top: 86px; left: 50%; transform: translateX(-50%); max-width: 90vw; text-align: center; background: rgba(8,10,16,0.78); border: 1px solid #2c3648; border-radius: 6px; padding: 6px 14px; font-size: 13px; letter-spacing: 1px; pointer-events: none; }
+
+/* ---- room lobby ---- */
+#lobby { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(3,5,10,0.62); z-index: 6; }
+#lobby.hidden { display: none; }
+.lb-panel { width: 760px; max-width: 96vw; max-height: 94vh; overflow: auto; background: rgba(10,12,20,0.95); border: 1px solid #3a4560; border-radius: 10px; padding: 20px 26px 22px; box-shadow: 0 30px 80px rgba(0,0,0,0.7); animation: fadein 250ms ease-out; }
+.lb-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.lb-title { font-family: var(--num); font-size: 36px; font-weight: 900; letter-spacing: 6px; color: #fff; text-shadow: 0 0 18px var(--accent); }
+.lb-sub { font-size: 12px; opacity: 0.75; margin-top: 4px; }
+.lb-codebox { font-size: 13px; display: flex; align-items: center; gap: 8px; }
+.lb-codebox b { font-family: var(--num); font-size: 22px; letter-spacing: 4px; color: var(--accent); }
+.lb-codebox button { padding: 6px 10px; font-size: 12px; }
+.lb-members { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.lb-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 8px 10px; background: #141a28; border: 2px solid #2c3648; border-radius: 10px; }
+.lb-card.ready { border-color: #3fbf62; box-shadow: 0 0 14px rgba(63,191,98,0.25); }
+.lb-card.empty { opacity: 0.5; border-style: dashed; justify-content: center; min-height: 190px; font-size: 12px; }
+.lb-card canvas { width: 96px; height: 128px; background: radial-gradient(ellipse at 50% 60%, #26314a, #0c111b 70%); border-radius: 8px; }
+.lb-name { font-size: 14px; font-weight: 700; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lb-tags { display: flex; gap: 6px; font-size: 11px; }
+.lb-tag { padding: 2px 7px; border-radius: 10px; background: #26304a; }
+.lb-tag.leader { background: #6a5420; color: #ffd76a; }
+.lb-tag.ok { background: #1f5a32; color: #9cffb8; }
+.lb-tag.wait { background: #3a3a3a; color: #ccc; }
+.lb-rules { background: #121826; border: 1px solid #2c3648; border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
+.lb-rules-edit { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin-bottom: 8px; }
+.lb-rules-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; opacity: 0.9; }
+.lb-rules-view { font-size: 13px; opacity: 0.85; }
+.lb-actions { display: flex; gap: 10px; }
+.lb-actions #lb-ready { flex: 1; font-size: 16px; padding: 12px; }
+.lb-actions #lb-ready.ready { background: #1f5a32; border-color: #3fbf62; }
+.lb-note { margin-top: 10px; font-size: 12px; opacity: 0.75; min-height: 1em; }
+.lb-tag.spec { background: #3a2f5a; color: #cdb8ff; }
+.lb-tag.ta { background: #5a2a20; color: #ffb09a; }
+.lb-tag.tb { background: #1f3f5a; color: #9fd6ff; }
+.lb-tag.pl { background: #26304a; }
+.lb-card.watch { opacity: 0.8; }
+.lb-card .lb-role { width: 100%; padding: 4px; font-size: 12px; background: #0a0d14; color: inherit; border: 1px solid #3a4560; border-radius: 4px; }
+.lb-members { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 640px) { .lb-members { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ---- 神視点 (lobby watchers) ---- */
+#god-labels { position: fixed; inset: 0; pointer-events: none; z-index: 4; }
+#god-labels.hidden { display: none; }
+.god-label { position: absolute; transform: translate(-50%, -100%); pointer-events: auto; padding: 3px 9px; font-size: 13px; font-weight: 700; border-radius: 12px; background: rgba(10,12,20,0.85); border: 2px solid #e8eef8; color: #fff; cursor: pointer; white-space: nowrap; }
+.god-label::after { content: ''; position: absolute; left: 50%; bottom: -8px; transform: translateX(-50%); border: 6px solid transparent; border-top-color: #e8eef8; }
+.god-label.ta { border-color: #ff7a5c; } .god-label.ta::after { border-top-color: #ff7a5c; }
+.god-label.tb { border-color: #4ab3ff; } .god-label.tb::after { border-top-color: #4ab3ff; }
+.god-label.dead { opacity: 0.5; }
+.god-label:hover { background: #2a3550; }
+#god-back { position: fixed; top: 96px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 8px 18px; font-size: 14px; }
+#god-back.hidden { display: none; }
+#spec-msg.god { bottom: 22px; }

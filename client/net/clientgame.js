@@ -28,6 +28,8 @@ export class ClientGame {
     this.onKick = opts.onKick || (() => {});
     this.onChat = opts.onChat || (() => {});
     this.onVotes = opts.onVotes || (() => {});           // intermission state (votes, ready flags, next map, time left)
+    this.onLobby = opts.onLobby || (() => {});           // the room's lobby (members, ready flags, leader, rules)
+    this.lobby = null;
     this.onMapChange = opts.onMapChange || (() => {});   // (msg) the server switched map/mode: load it, call setMap(), then sendLoaded()
     this.onWelcome = opts.onWelcome || (() => {});
     this.onSnap = opts.onSnap || (() => {});         // (snap) every snapshot on arrival, before its events are dispatched (demo recording)
@@ -60,8 +62,9 @@ export class ClientGame {
   close() { clearInterval(this.pingTimer); clearInterval(this.joinTimer); this.transport.close(); }
   ping() { this.transport.send({ t: MSG.PING, c: performance.now(), rtt: Math.round(this.clock.rtt) }); }
   // ---- intermission (end screen) ----
-  sendVote(v) { this.transport.send({ t: MSG.VOTE, ...(v.map != null ? { map: v.map } : {}), ...(v.mode != null ? { mode: v.mode } : {}) }); }
+  sendVote(v) { const m = { t: MSG.VOTE }; for (const k of ['map', 'mode', 'loadout', 'physics']) if (v[k] != null) m[k] = v[k]; this.transport.send(m); }
   sendReady(ready = true) { this.transport.send({ t: MSG.REMATCH, ready: !!ready }); }
+  sendBackToLobby() { this.transport.send({ t: MSG.REMATCH, lobby: true }); }
   sendPaint(p) { this.paint = p; this.paintSent = true; this.transport.send({ t: MSG.PAINT, s: p.s, d: p.d }); }
   sendLoaded() { this.transport.send({ t: MSG.LOADED, map: this.mapName }); }
 
@@ -106,8 +109,9 @@ export class ClientGame {
         if (this.paint && !this.spectator && !this.paintSent) { this.paintSent = true; this.transport.send({ t: MSG.PAINT, s: this.paint.s, d: this.paint.d }); }
         this.onWelcome(m);
         break;
-      case MSG.PAINT: if (Number.isInteger(m.id) && typeof m.d === 'string') this.paints.set(m.id, m.d ? { s: m.s, d: m.d } : null); break;
+      case MSG.PAINT: if (Number.isInteger(m.id) && typeof m.d === 'string') { this.paints.set(m.id, m.d ? { s: m.s, d: m.d } : null); if (this.lobby && this.lobby.open) this.onLobby(this.lobby); } break;
       case MSG.VOTES: this.votes = m; this.onVotes(m); break;
+      case MSG.LOBBY: this.lobby = m; this.onLobby(m); break;
       case MSG.MAPCHANGE: this.votes = null; this.awaitingMap = m.map; this.onMapChange(m); break; // snapshots of the new server game wait for setMap()
       case MSG.PONG: {
         const now = performance.now();

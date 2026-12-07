@@ -9,7 +9,7 @@ import { RtcTransport, PeerTransport, peerSend, peerAssembler, fatalPeerError } 
 export class BrowserHost {
   // opts: mode 'duel' | 'arena', rules (match rule overrides, e.g. shorter rounds for automation), snapRate, log
   constructor(map, opts = {}) {
-    const sopts = { mode: opts.mode || 'duel', snapRate: opts.snapRate || 60, lagComp: true, rules: opts.rules || {}, ...(opts.maxClients != null ? { maxClients: opts.maxClients } : {}) };
+    const sopts = { mode: opts.mode || 'duel', snapRate: opts.snapRate || 60, lagComp: true, rules: opts.rules || {}, lobby: !!opts.lobby, ...(opts.maxClients != null ? { maxClients: opts.maxClients } : {}) };
     // same rule as GameSession.clampMaxClients: the mode's lobby size, capped by the map's spawn count
     this.maxClients = opts.maxClients ?? Math.max(2, Math.min(defaultMaxClients(sopts.mode), (map.spawns && map.spawns.length) || 2));
     this.links = new Map(); this.nextLink = 1;

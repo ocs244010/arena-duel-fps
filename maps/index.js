@@ -4,5 +4,6 @@ export const MAPS = [
   { id: 'yard', title: 'コンテナヤード', blurb: '屋外の港。コンテナで3本の道に分かれ、木箱に隠れて撃ち合う' },
   { id: 'corridor', title: 'オフィス', blurb: '屋内。壁と扉で区切られた部屋と廊下、机に隠れて撃ち合う' },
   { id: 'prism', title: 'ルインズ', blurb: '屋外の遺跡。柱と低い壁が散らばり、階段で登れる高台がある' },
+  { id: 'quarry', title: '倉庫', blurb: 'デュエル向けの2階建て。1階の倉庫と2階の通路・橋がつながり、吹き抜けで上下から撃ち合える' },
 ];
 export const DEFAULT_MAP = 'arena_duel';

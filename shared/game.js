@@ -3,7 +3,7 @@ import {
   PM, WEAPONS, WEAPON_DEFS, WEAPON_ORDER, LOADOUTS, WEAPON_DROP_TIME, WEAPON_RAISE_TIME, SELF_DAMAGE_SCALE, ARMOR_PROTECTION,
   HEALTH, ARMOR, ITEMS, ITEM_HALF, MATCH, BUTTONS, TICK_MS, FRAMETIME, EV, LAG_COMP_MAX_MS, HISTORY_TICKS, PHYSICS, PLAYER_SKINS, PLAYER_COLORS,
   AWARDS, CARNAGE_REWARD_TIME, TIME_WARNINGS, ROYALE,
-  HEAD_HEIGHT,
+  HEAD_HEIGHT, DM_MODES,
 } from './constants.js';
 import { pmove, newPlayerState, PMF } from './pmove.js';
 import { traceBox } from './trace.js';
@@ -56,9 +56,10 @@ export class Game {
       shotsBy: {}, hitsBy: {}, lastHitTick: {}, spawnAngles: [0, 0, 0], teleportSeq: 0,
       lastKillTime: -1e9, railStreak: 0, awards: {}, leadStatus: 'tied', roundDamageStart: 0,   // announcer state (see award / checkLead)
       placement: null,   // royale: finishing place (1 = winner), set on elimination / match end
+      team: opts.team === 1 || opts.team === 2 ? opts.team : 0, // チーム戦: 1 or 2
     };
     this.players.set(id, p);
-    if (this.match.state !== 'playing' || this.mode === 'duel') this.spawnPlayer(p, true);
+    if (this.match.state !== 'playing' || this.dm) this.spawnPlayer(p, true);
     return p;
   }
   removePlayer(id) {
@@ -68,6 +69,8 @@ export class Game {
     if (p && !p.dead && this.mode === 'royale' && this.match.state === 'playing') this.checkRoyaleEnd();
   }
   other(p) { for (const q of this.players.values()) if (q !== p) return q; return null; }
+  get dm() { return DM_MODES.includes(this.mode); }
+  teamScores() { const t = { 1: 0, 2: 0 }; for (const p of this.players.values()) if (p.team === 1 || p.team === 2) t[p.team] += p.frags; return t; }
 
   spawnPlayer(p, initial = false) {
     const spot = this.selectSpawnPoint(p);
@@ -110,10 +113,12 @@ export class Game {
     // farthest from every live opponent (scored by the closest one, so no spawn lands next to anybody), falling
     // back to the player's own last death spot when alone. For 2 players this is exactly the original duel rule.
     const avoid = [];
-    for (const q of this.players.values()) if (q !== p && !q.dead) avoid.push(q.ps.origin);
+    for (const q of this.players.values()) if (q !== p && !q.dead && !(this.mode === 'team' && p.team && q.team === p.team)) avoid.push(q.ps.origin);
     if (!avoid.length && p.lastDeathOrigin) avoid.push(p.lastDeathOrigin);
-    const candidates = spawns.filter((s) => !this.spawnBlocked(s, p));
-    const list = candidates.length ? candidates : spawns;
+    // チーム戦: team 1 spawns on the west half (x < 0), team 2 on the east half (every map is point-symmetric)
+    const side = this.mode === 'team' && p.team ? spawns.filter((s) => (p.team === 1 ? s.origin[0] < 0 : s.origin[0] > 0)) : [];
+    const candidates = (side.length ? side : spawns).filter((s) => !this.spawnBlocked(s, p));
+    const list = candidates.length ? candidates : (side.length ? side : spawns);
     if (!avoid.length) return list[Math.floor(this.rng() * list.length)];
     const scored = list.map((s) => ({ s, d: Math.min(...avoid.map((a) => dist(s.origin, a))) })).sort((a, b) => b.d - a.d);
     const top = scored.slice(0, Math.max(1, Math.ceil(scored.length / 2)));
@@ -198,7 +203,7 @@ export class Game {
     this.weaponLogic(p, moveCmd, events, predict);
     for (const e of events) {
       e.id = p.id;
-      if (e.type === EV.FALL_DAMAGE && !predict && this.mode === 'duel') this.damage(p, null, e.damage, [0, 0, 0], p.ps.origin, 'fall', 0);
+      if (e.type === EV.FALL_DAMAGE && !predict && this.dm) this.damage(p, null, e.damage, [0, 0, 0], p.ps.origin, 'fall', 0);
     }
     if (predict) return events;
     this.events.push(...events);
@@ -512,6 +517,8 @@ export class Game {
     if (!target || target.dead) return;
     if (this.match.state === 'countdown' || this.match.state === 'ended') return;
     if (this.mode === 'arena' && this.match.roundState !== 'live') return;
+    // チーム戦: no friendly fire (your own rockets still hurt you)
+    if (this.mode === 'team' && attacker && attacker !== target && attacker.team && attacker.team === target.team) return;
     let knockback = damage;
     if (knockback > PM.maxKnockback) knockback = PM.maxKnockback;
     if (mod !== WEAPONS.ROCKET) knockback = 0; // bullets and the knife do not push (Valorant-style); only rocket blasts do
@@ -593,8 +600,8 @@ export class Game {
     this.checkLead(); if (attacker && attacker !== target) this.checkFragsLeft(attacker);
     if (this.mode === 'arena') this.onArenaKill(target, attacker);
     if (this.mode === 'royale') this.onRoyaleKill(target);
-    if (this.mode === 'duel' && this.match.state === 'playing' && this.match.overtime) this.endMatch(attacker && attacker !== target ? attacker : this.other(target));
-    if (this.mode === 'duel' && this.match.state === 'playing' && this.rules.fraglimit && attacker && attacker.frags >= this.rules.fraglimit) this.endMatch(attacker);
+    if (this.dm && this.match.state === 'playing' && this.match.overtime) this.endMatch(attacker && attacker !== target ? attacker : this.mode === 'team' ? [...this.players.values()].find((q) => q.team && q.team !== target.team) : this.other(target));
+    if (this.dm && this.match.state === 'playing' && this.rules.fraglimit && attacker && attacker.frags >= this.rules.fraglimit) this.endMatch(attacker);
   }
   // Battle royale: elimination is permanent (checkRespawn skips this mode). Record the victim's finishing place
   // (live count right after this death, +1 - the next to die gets a lower place) and end the match once one
@@ -626,7 +633,7 @@ export class Game {
       if (this.time >= p.healthDecayAt) {
         p.healthDecayAt += HEALTH.decayInterval;
         if (p.health > HEALTH.max) p.health--;
-        if (p.armor > HEALTH.max && this.mode === 'duel') p.armor--;
+        if (p.armor > HEALTH.max && this.dm) p.armor--;
       }
     }
   }
@@ -636,7 +643,7 @@ export class Game {
   runMatch() {
     const m = this.match;
     const n = this.players.size;
-    if (this.mode === 'duel') {
+    if (this.dm) {
       if (m.state === 'warmup') {
         if (n >= 2 && !m.hold) { m.state = 'countdown'; m.countdownAt = this.time + this.rules.warmup; m.lastCountdown = 0; this.events.push({ type: EV.COUNTDOWN, seconds: Math.ceil(this.rules.warmup / 1000) }); }
       } else if (m.state === 'countdown') {
@@ -650,9 +657,16 @@ export class Game {
         const elapsed = this.time - m.startTime;
         if (this.rules.timelimit && !m.overtime) for (const min of TIME_WARNINGS) { const at = this.rules.timelimit - min * 60000; if (at > 0 && elapsed >= at && elapsed < this.rules.timelimit && !m.timeWarned[min]) { m.timeWarned[min] = true; this.events.push({ type: EV.TIME_WARN, minutes: min }); } }
         if (!m.overtime && this.rules.timelimit && elapsed >= this.rules.timelimit) {
-          const ps = [...this.players.values()];
-          if (ps.length >= 2 && ps[0].frags === ps[1].frags) { m.overtime = true; this.events.push({ type: EV.MAJOR_WARN, text: 'OVERTIME: sudden death' }); }
-          else this.endMatch(ps.sort((a, b) => b.frags - a.frags)[0]);
+          // the top two (players, or teams in チーム戦) level -> sudden death, else the leader wins
+          if (this.mode === 'team') {
+            const t = this.teamScores();
+            if (t[1] === t[2]) { m.overtime = true; this.events.push({ type: EV.MAJOR_WARN, text: 'OVERTIME: sudden death' }); }
+            else { const wt = t[1] > t[2] ? 1 : 2; this.endMatch([...this.players.values()].filter((q) => q.team === wt).sort((a, b) => b.frags - a.frags)[0] || null); }
+          } else {
+            const ps = [...this.players.values()].sort((a, b) => b.frags - a.frags);
+            if (ps.length >= 2 && ps[0].frags === ps[1].frags) { m.overtime = true; this.events.push({ type: EV.MAJOR_WARN, text: 'OVERTIME: sudden death' }); }
+            else this.endMatch(ps[0]);
+          }
         }
         // one-minute / major-item warnings for the timer are client-side
       } else if (m.state === 'ended') {
@@ -745,14 +759,14 @@ export class Game {
     for (const p of this.players.values()) {
       const byWeapon = {};
       for (const w of new Set([...Object.keys(p.shotsBy), ...Object.keys(p.hitsBy)])) byWeapon[w] = { shots: p.shotsBy[w] || 0, hits: p.hitsBy[w] || 0 };
-      scores[p.id] = { name: p.name, bot: !!p.isBot, frags: p.frags, deaths: p.deaths, dmg: p.damageDealt, dmgTaken: p.damageTaken, shots: p.shots, hits: p.hits, acc: p.shots ? p.hits / p.shots : 0, byWeapon, rounds: m.roundWins[p.id] || 0, awards: { ...p.awards }, placement: p.placement ?? null };
+      scores[p.id] = { name: p.name, bot: !!p.isBot, team: p.team || 0, frags: p.frags, deaths: p.deaths, dmg: p.damageDealt, dmgTaken: p.damageTaken, shots: p.shots, hits: p.hits, acc: p.shots ? p.hits / p.shots : 0, byWeapon, rounds: m.roundWins[p.id] || 0, awards: { ...p.awards }, placement: p.placement ?? null };
     }
-    return { winner: m.winner, scores, duration: Math.max(0, m.endTime - m.startTime), mode: this.mode, map: this.map.name, rounds: this.mode === 'arena' ? m.round : 0, overtime: !!m.overtime, intermission: this.rules.intermission };
+    return { winner: m.winner, winnerTeam: m.winnerTeam || 0, teamScores: this.mode === 'team' ? this.teamScores() : null, scores, duration: Math.max(0, m.endTime - m.startTime), mode: this.mode, map: this.map.name, rounds: this.mode === 'arena' ? m.round : 0, overtime: !!m.overtime, intermission: this.rules.intermission };
   }
   endMatch(winner) {
     const m = this.match;
     if (m.state === 'ended') return;
-    m.state = 'ended'; m.endTime = this.time; m.winner = winner ? winner.id : null;
+    m.state = 'ended'; m.endTime = this.time; m.winner = winner ? winner.id : null; m.winnerTeam = this.mode === 'team' && winner ? winner.team || 0 : 0;
     if (this.mode === 'arena') m.roundState = 'idle';
     this.events.push({ type: EV.MATCH_END, ...this.matchSummary() });
   }
@@ -808,7 +822,7 @@ export class Game {
         vh: p.ps.viewHeight, wp: p.weapons, am: p.ammo, cl: p.clip || {}, ack: p.lastCmdSeq, ah: p.attackHeld ? 1 : 0, bot: p.isBot ? 1 : 0, ping: p.ping, ts: p.teleportSeq || 0,
         dd: p.damageDealt, hits: p.hits, shots: p.shots, jt: p.ps.jumpPadTime, jp: p.ps.padIndex ?? -1, hd: p.healthDecayAt, dth: p.deathTime, st: p.spawnTime, sy: p.spawnAngles[1],
       };
-      if (p.skin) sp.sk = p.skin; if (p.color != null) sp.col = p.color; // chosen skin / colour (absent = defaults)
+      if (p.skin) sp.sk = p.skin; if (p.color != null) sp.col = p.color; if (p.team) sp.tm = p.team; // chosen skin / colour (absent = defaults)
       players.push(sp);
     }
     const projectiles = [];
@@ -825,7 +839,7 @@ export class Game {
       seen.add(sp.id);
       let p = this.players.get(sp.id);
       if (!p) { p = this.addPlayer(sp.id, sp.n); p.dead = true; }
-      p.name = sp.n; p.skin = sp.sk || null; p.color = sp.col ?? null;
+      p.name = sp.n; p.skin = sp.sk || null; p.color = sp.col ?? null; p.team = sp.tm || 0;
       p.ps.origin = copy(sp.o); p.ps.velocity = copy(sp.v); p.ps.viewangles = [sp.a[0], sp.a[1], 0];
       p.health = sp.h; p.armor = sp.ar; p.weapon = sp.w; p.pendingWeapon = sp.pw; p.weaponState = sp.ws; p.weaponTime = sp.wt;
       p.dead = !!sp.d; p.frags = sp.f; p.deaths = sp.dt; p.ps.pmFlags = sp.pf; p.ps.pmTime = sp.pt; p.ps.jumpBuf = sp.jb || 0; p.ps.groundEntity = !!sp.g; p.ps.viewHeight = sp.vh;
