@@ -16,6 +16,9 @@ export const MSG = {
   // rules }. While open the match is held; members toggle ready with REMATCH, and when every member but the leader is
   // ready (two players or more) the match starts.
   LOBBY: 'lobby',
+  // ROLE (leader -> server, lobby only): { id, role: 'player' | 'spec', team: 1 | 2 } - who plays, who watches (神視点),
+  // and which team in チーム戦
+  ROLE: 'role',
 };
 export const PAINT_MAX_CHARS = 60000; // one DataChannel message must stay well under the browsers' size limit
 export function validPaint(s, d, skins) {

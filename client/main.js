@@ -15,6 +15,8 @@ import { Renderer } from './render/renderer.js';
 import { SKIN_PALETTE } from './render/playermodel.js';
 import { openPaintEditor, loadPaint, renderPreview, loadGallery, saveToGallery, deleteFromGallery, usePaint, readPaintFile } from './skinpaint.js';
 import { AudioEngine } from './audio/audio.js';
+import { COURSE_LIST } from './race/track.js';
+import { RACE_KEYS } from './race/race.js';
 
 const $ = (id) => document.getElementById(id);
 const settings = load();
@@ -25,7 +27,8 @@ let renderer = null, cg = null, input = null, host = null, running = false, load
 window.__arena = { get cg() { return cg; }, get renderer() { return renderer; }, get audio() { return audio; }, get input() { return input; }, get host() { return host; }, hud, settings }; // for automated evidence capture
 
 // ---- menu ----
-const MODE_BLURB = { duel: '5分間で倒した数を競う・同点ならサドンデスの延長戦', arena: 'ラウンド制・1キルで決着（90秒経ったら体力が多いほうの勝ち）・6ラウンド先取', royale: `全員が敵・最大${ROYALE.maxPlayers}人・復活なし・安全地帯が縮む・最後の1人が勝ち` };
+const MODE_JA = { duel: 'デュエル', arena: 'ラウンド制', ffa: '個人戦', team: 'チーム戦', royale: 'バトルロイヤル' };
+const MODE_BLURB = { duel: '1対1。同点なら延長戦', ffa: '全員が敵。5分間で倒した数が多い人の勝ち（練習はボット3人）', team: '2チームで6分間、倒した数の合計で勝負（練習は2対2）', arena: '1回倒したらそのラウンドの勝ち。6ラウンド先取', royale: `全員が敵・最大${ROYALE.maxPlayers}人・復活なし・安全地帯が縮む・最後の1人が勝ち` };
 $('name').value = settings.name; $('server').value = settings.server || defaultServer();
 $('sens').value = settings.sens; $('sens-v').textContent = settings.sens; $('fov').value = settings.fov; $('fov-v').textContent = settings.fov; $('vol').value = settings.vol; $('opt-cshair').checked = !!settings.bigCrosshair; $('opt-interp').value = settings.interp;
 $('sens').oninput = (e) => { settings.sens = +e.target.value; $('sens-v').textContent = settings.sens; if (input) input.sensitivity = settings.sens; save(); };
@@ -35,6 +38,8 @@ $('opt-scale').oninput = (e) => { settings.renderScale = +e.target.value; $('opt
 $('opt-lite').onchange = (e) => { settings.lite = e.target.checked; if (renderer) renderer.setLite(settings.lite); save(); };
 $('fov').oninput = (e) => { settings.fov = +e.target.value; $('fov-v').textContent = settings.fov; if (renderer) renderer.setFov(settings.fov); save(); };
 $('vol').oninput = (e) => { settings.vol = +e.target.value; audio.setVolume(settings.vol); save(); };
+$('opt-perf').checked = !!settings.perf; $('hud').classList.toggle('show-perf', !!settings.perf);
+$('opt-perf').onchange = (e) => { settings.perf = e.target.checked; $('hud').classList.toggle('show-perf', settings.perf); save(); };
 $('opt-cshair').onchange = (e) => { settings.bigCrosshair = e.target.checked; $('crosshair').classList.toggle('large', settings.bigCrosshair); save(); };
 // map / mode selectors (host side; the guest learns both from the WELCOME handshake), bot difficulty for practice
 for (const mp of MAPS) { const o = document.createElement('option'); o.value = mp.id; o.textContent = mp.title; $('map').appendChild(o); }
@@ -58,9 +63,9 @@ const interpLabel = () => { $('opt-interp-v').textContent = settings.interp + '�
 interpLabel();
 $('opt-interp').oninput = (e) => { settings.interp = +e.target.value; interpLabel(); if (cg) cg.interpSnaps = settings.interp; save(); };
 // physics rule (host side, like map / mode): vq3 or CPM air control; a dedicated server keeps its own rules
-const PHYSICS_BLURB = { apex: 'おすすめ：押した瞬間に動き、離すとピタッと止まる。ふだんは歩きで、SHIFTを押している間だけダッシュ。ジャンプ中にA/Dを押しながらマウスを回すと空中で曲がれる', vq3: '元の動き（Quake 3の標準）', cpm: '上級者向け：ジャンプ中に前キーを押すと空中で曲がれる、A/Dの空中移動が鋭い' };
+const PHYSICS_BLURB = { apex: '押すとすぐ動き、離すとピタッと止まる。SHIFTでダッシュ', vq3: '元の動き（Quake 3の標準）', cpm: '上級者向け。空中で鋭く曲がれる' };
 // weapon rule (rules.loadout): decided by whoever sets up the match - the room's host, or you when practising
-const LOADOUT_BLURB = { all: 'ハンドガン・AK・SR・ナイフを全部持ち、自由に持ち替えられる', ak: '全員AKとナイフだけ。中距離の撃ち合い', sr: '全員SRとナイフだけ。一発勝負の狙撃戦', handgun: '全員ハンドガンとナイフだけ。近〜中距離の撃ち合い', knife: '全員ナイフだけ。近づいて切る' };
+const LOADOUT_BLURB = { all: '4つの武器を全部持ち、1〜4キーで持ち替え', ak: '全員AKとナイフだけ。中距離の撃ち合い', sr: '全員SRとナイフだけ。一発勝負の狙撃戦', handgun: '全員ハンドガンとナイフだけ。近〜中距離の撃ち合い', knife: '全員ナイフだけ。近づいて切る' };
 if (!LOADOUT_BLURB[settings.loadout]) settings.loadout = 'all';
 $('loadout').value = settings.loadout; $('loadout-blurb').textContent = LOADOUT_BLURB[settings.loadout];
 $('loadout').onchange = (e) => { settings.loadout = e.target.value; $('loadout-blurb').textContent = LOADOUT_BLURB[settings.loadout]; save(); pushRules(); };
@@ -78,11 +83,53 @@ if (!Number.isInteger(settings.color) || !PLAYER_COLORS[settings.color]) setting
 for (const s of PLAYER_SKINS) { const o = document.createElement('option'); o.value = s; o.textContent = SKIN_JA[s] || (s[0].toUpperCase() + s.slice(1)); $('skin').appendChild(o); }
 PLAYER_COLORS.forEach((c, i) => { const d = document.createElement('span'); d.className = 'sw'; d.title = COLOR_JA[c.name] || c.name; d.style.setProperty('--c', hexCss(c.hex)); d.onclick = () => { settings.color = i; save(); refreshIdentity(); }; $('colors').appendChild(d); });
 $('skin').onchange = (e) => { settings.skin = e.target.value; save(); refreshIdentity(); };
+// home: the character (click it or 更衣室) -> the 更衣室 with drawing / loading / saving
+$('btn-wardrobe').onclick = () => { $('wardrobe').classList.remove('hidden'); galList(); };
+$('skin-preview').onclick = () => $('btn-wardrobe').click();
+$('wr-close').onclick = () => { $('wardrobe').classList.add('hidden'); };
+// the name lives under the character on the home screen: saved as it is typed, Enter / Esc just leave the field
+$('name').addEventListener('input', () => { settings.name = ($('name').value || '').trim() || 'プレイヤー'; save(); });
+$('name').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); $('name').blur(); } });
+$('name').addEventListener('blur', () => { if (!($('name').value || '').trim()) $('name').value = 'プレイヤー'; });
+// ---- home screen: ひとりで / みんなと / 設定 open their own screens; 戻る comes back ----
+let viewBeforeMatchMenu = null;
+const VIEW_TITLE = { fps: 'FPS', race: 'レース', solo: 'FPS ・ ひとりで', multi: 'FPS ・ みんなと', settings: 'FPS ・ 設定', 'race-solo': 'レース ・ ひとりで', 'race-settings': 'レース ・ 設定' };
+// where 戻る goes from each screen: ホーム -> FPS / レース -> their screens
+const VIEW_PARENT = { fps: 'home', race: 'home', solo: 'fps', multi: 'fps', settings: 'fps', 'race-solo': 'race', 'race-settings': 'race' };
+// each menu part carries v-<screen> classes for the screens it shows on
+function applyViewClasses(v) { for (const el of $('menu').querySelectorAll('[class*="v-"]')) { const vs = [...el.classList].filter((c) => c.startsWith('v-')); if (vs.length) el.classList.toggle('vhide', !vs.includes('v-' + v)); } }
+function setView(v) { $('menu').dataset.view = v; applyViewClasses(v); $('menu').querySelector('.view-title').textContent = VIEW_TITLE[v] || ''; const pn = $('menu').querySelector('.panel'); if (pn) pn.scrollTop = 0; }
+setView('home');
+for (const b of document.querySelectorAll('#menu [data-go]')) b.onclick = () => setView(b.dataset.go);
+$('menu').querySelector('.view-back').onclick = () => setView(VIEW_PARENT[$('menu').dataset.view] || 'home');
+// ---- kart race (レース): its own screen and game (client/race/); your character and drawing drive the kart ----
+for (const c of COURSE_LIST) { const o = document.createElement('option'); o.value = c.id; o.textContent = c.title; $('race-course').appendChild(o); }
+if (!COURSE_LIST.some((c) => c.id === settings.raceCourse)) settings.raceCourse = COURSE_LIST[0].id;
+$('race-course').value = settings.raceCourse; $('race-skill').value = settings.raceSkill || 'normal';
+const raceBlurb = () => { $('race-course-blurb').textContent = (COURSE_LIST.find((c) => c.id === settings.raceCourse) || {}).blurb || ''; };
+raceBlurb();
+$('race-course').onchange = (e) => { settings.raceCourse = e.target.value; raceBlurb(); save(); };
+$('race-skill').onchange = (e) => { settings.raceSkill = e.target.value; save(); };
+for (const [what, key] of RACE_KEYS) { const tr = document.createElement('tr'); const a2 = document.createElement('td'); a2.textContent = key; const b2 = document.createElement('td'); b2.textContent = what; tr.append(a2, b2); $('race-keys').appendChild(tr); }
+let raceGame = null;
+$('btn-race').onclick = async () => {
+  if (raceGame) return;
+  $('btn-race').disabled = true; $('btn-race').textContent = '読み込み中…';
+  try {
+    const { startRace } = await import('./race/race.js');
+    if (document.activeElement) document.activeElement.blur();
+    $('menu').classList.add('hidden');
+    raceGame = startRace({ course: settings.raceCourse, skill: settings.raceSkill || 'normal', name: settings.name, color: settings.color, skin: settings.skin, vol: settings.vol, lite: settings.lite !== false,
+      onExit: () => { raceGame = null; $('menu').classList.remove('hidden'); setView('race-solo'); } });
+  } catch (err) { console.error(err); status('レースを始められませんでした: ' + (err && err.message || err)); $('menu').classList.remove('hidden'); raceGame = null; }
+  $('btn-race').disabled = false; $('btn-race').textContent = 'レースを始める';
+};
 function refreshIdentity() {
   $('skin').value = settings.skin; $('skin-blurb').textContent = SKIN_BLURB[settings.skin] || '';
   [...$('colors').children].forEach((d, i) => d.classList.toggle('on', i === settings.color));
   $('color-name').textContent = COLOR_JA[PLAYER_COLORS[settings.color].name] || PLAYER_COLORS[settings.color].name;
-  drawSkinPreview($('skin-preview'), settings.skin, PLAYER_COLORS[settings.color].hex);
+  drawSkinPreview($('wr-preview'), settings.skin, PLAYER_COLORS[settings.color].hex);
+  renderPreview($('wr-preview'), settings.skin, PLAYER_COLORS[settings.color].hex);
   renderPreview($('skin-preview'), settings.skin, PLAYER_COLORS[settings.color].hex); // the 3D model with your drawing (the flat figure stays if WebGL fails)
   $('paint-note').textContent = loadPaint(settings.skin) ? '描いた絵があります' : '';
 }
@@ -90,6 +137,12 @@ function refreshIdentity() {
 $('btn-paint').onclick = () => openPaintEditor({ skin: settings.skin, skinName: 'キャラ', color: PLAYER_COLORS[settings.color].hex, onClose: (saved) => {
   refreshIdentity();
   if (saved && cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
+  // 保存して閉じる also files the drawing in the saved list below (unless the very same drawing is there already)
+  const cur = saved && loadPaint(settings.skin);
+  if (cur && !loadGallery(settings.skin).some((x) => x.d === cur.d)) {
+    const name = galNext();
+    saveToGallery(settings.skin, PLAYER_COLORS[settings.color].hex, name, (err) => { galMsg(err ? '一覧への保存はできませんでした: ' + err : `「${name}」として一覧に保存しました`); galList(); }, cur.d);
+  }
 } });
 // saved drawings: 名前をつけて保存 keeps the drawing in use under a name, 読み込み lists them to put one back on
 const galMsg = (t) => { $('paint-note').textContent = t; };
@@ -104,10 +157,19 @@ $('gal-ok').onclick = () => {
   saveToGallery(settings.skin, PLAYER_COLORS[settings.color].hex, name, (err, over) => {
     if (err) { galMsg(err); return; }
     $('gal-save').classList.add('hidden'); galMsg(over ? `「${name}」を上書き保存しました` : `「${name}」として保存しました`);
-    if (!$('gal-load').classList.contains('hidden')) galList();
+    galList();
   });
 };
 $('gal-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('gal-ok').onclick(); } };
+// before another drawing replaces the one on the character: if that one is not in the saved list yet, keep it there
+// as 「自動保存（前の絵）」 (one slot, overwritten each time), so pressing 使う / 読み込み by mistake loses nothing.
+// cb(err, savedName) - err when it could not be kept (the list is full)
+const AUTO_NAME = '自動保存（前の絵）';
+function keepCurrent(cb) {
+  const cur = loadPaint(settings.skin);
+  if (!cur || loadGallery(settings.skin).some((x) => x.d === cur.d)) return cb(null, null);
+  saveToGallery(settings.skin, PLAYER_COLORS[settings.color].hex, AUTO_NAME, (err) => cb(err, err ? null : AUTO_NAME), cur.d);
+}
 function galList() {
   const g = loadGallery(settings.skin), box = $('gal-list'); box.innerHTML = '';
   if (!g.length) { const d = document.createElement('div'); d.className = 'gal-empty'; d.textContent = 'まだありません。「名前をつけて保存」で保存した絵がここに並びます'; box.appendChild(d); return; }
@@ -118,9 +180,20 @@ function galList() {
     const row = document.createElement('div'); row.className = 'row';
     const use = document.createElement('button'); use.textContent = '使う';
     use.onclick = () => {
-      if (!usePaint(settings.skin, e.d)) { galMsg('読み込めませんでした（ブラウザの保存領域が使えません）'); return; }
-      refreshIdentity(); galMsg(`「${e.n}」をキャラに付けました`);
-      if (cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
+      const apply = (kept) => {
+        if (!usePaint(settings.skin, e.d)) { galMsg('読み込めませんでした（ブラウザの保存領域が使えません）'); return; }
+        refreshIdentity(); galMsg(`「${e.n}」をキャラに付けました` + (kept ? `。前の絵は「${kept}」として一覧に残しました` : ''));
+        if (cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
+        if (kept) galList();
+      };
+      if (use.dataset.arm) { delete use.dataset.arm; apply(null); return; } // confirmed: replace without keeping
+      keepCurrent((err, kept) => {
+        if (!err) { apply(kept); return; }
+        // the list is full, so the current drawing cannot be kept: ask once more before throwing it away
+        use.dataset.arm = '1'; use.textContent = '本当に？'; use.classList.add('arm');
+        galMsg('今キャラに付いている絵は保存されていません（一覧がいっぱいです）。もう一度押すと消えて入れ替わります');
+        setTimeout(() => { if (use.isConnected) { delete use.dataset.arm; use.textContent = '使う'; use.classList.remove('arm'); } }, 4000);
+      });
     };
     const del = document.createElement('button'); del.textContent = '削除';
     del.onclick = () => {
@@ -132,13 +205,14 @@ function galList() {
     row.append(use, del); it.append(im, n, row, row2); box.appendChild(it);
   }
 }
-$('btn-gal-list').onclick = () => { $('gal-save').classList.add('hidden'); const p = $('gal-load'); p.classList.toggle('hidden'); if (!p.classList.contains('hidden')) galList(); };
 // 読み込み: a drawing file written by 書き出す (e.g. on another PC) goes onto the character and into this PC's list
 $('btn-gal-load').onclick = () => { $('gal-file').value = ''; $('gal-file').click(); };
 $('gal-file').onchange = (ev) => {
   const f = ev.target.files && ev.target.files[0]; if (!f) return;
   readPaintFile(f, (err, url) => {
     if (err) { galMsg(err); return; }
+    keepCurrent((e0) => {
+    if (e0) { galMsg('今キャラに付いている絵を残せないので読み込みをやめました（一覧がいっぱいです）。いらない絵を削除してください'); return; }
     if (!usePaint(settings.skin, url)) { galMsg('読み込めませんでした（ブラウザの保存領域が使えません）'); return; }
     refreshIdentity();
     if (cg && !cg.spectator) cg.sendPaint(loadPaint(settings.skin) || { s: settings.skin, d: '' });
@@ -147,8 +221,9 @@ $('gal-file').onchange = (ev) => {
     if (g.some((e) => e.n === name && e.d !== url)) { let i = 2; while (g.some((e) => e.n === `${name}(${i})`)) i++; name = `${name}(${i})`; }
     saveToGallery(settings.skin, PLAYER_COLORS[settings.color].hex, name, (e2) => {
       galMsg(e2 ? `「${name}」をキャラに付けました（一覧への保存はできませんでした: ${e2}）` : `「${name}」を読み込んでキャラに付けました（このパソコンの「保存した絵」にも入りました）`);
-      if (!$('gal-load').classList.contains('hidden')) galList();
+      galList();
     }, url);
+    });
   });
 };
 // 書き出す: the drawing as a .png file to carry to another PC (artifact viewer: the downloads capability; elsewhere a plain link)
@@ -167,10 +242,10 @@ async function exportPaint(name, url) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   galMsg(`「${filename}」を書き出しました。別のパソコンでは「読み込み」でこのファイルを選んでください`);
 }
-$('gal-load-x').onclick = () => $('gal-load').classList.add('hidden');
 // Menu preview: a small 2D figure of the character (the plain body: the same silhouette as the 3D model).
 function drawSkinPreview(canvas, skin, colorHex) {
-  const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, pal = SKIN_PALETTE[skin] || SKIN_PALETTE.plain;
+  const ctx = canvas.getContext('2d'), pal = SKIN_PALETTE[skin] || SKIN_PALETTE.plain;
+  ctx.setTransform(canvas.width / 96, 0, 0, canvas.height / 128, 0, 0); const W = 96, H = 128; // drawn on a 96x128 grid, scaled to the canvas
   const rgb = (c, k = 1) => `rgb(${c.map((v) => Math.round(Math.min(1, v * k) * 255)).join(',')})`;
   const col = hexCss(colorHex);
   ctx.clearRect(0, 0, W, H);
@@ -349,7 +424,7 @@ async function start(mode) {
       transport = host.localLink();
       // royale practice: fill the whole lobby with bots so elimination/placement actually means something; duel/arena
       // keep the single opponent they've always had.
-      const botCount = gameMode === 'royale' ? host.maxClients - 1 : 1;
+      const botCount = gameMode === 'royale' ? host.maxClients - 1 : gameMode === 'ffa' || gameMode === 'team' ? Math.min(3, host.maxClients - 1) : 1;
       for (let i = 0; i < botCount; i++) host.addBot(botSkill());
       transport.onmessage = null;
     } else if (mode.kind === 'host-room') {
@@ -424,6 +499,7 @@ async function start(mode) {
       onWelcome: (m) => { showRules(m.map, m.mode, m.rules); if (m.map && m.map !== game.mapName && !loadingMap) changeMap(game, { map: m.map, mode: m.mode || game.game.mode, rules: m.rules }); },
     });
     // a dropped room connection: the guest rejoins the same room code by itself instead of going back to the menu
+    game.joinedAsSpectator = !!mode.spectate;
     transport.onclose = () => { if (mode.kind === 'join-room' && !leavingRoom) { const room = mode.room; stop(''); reconnectRoom(room, 1); } else stop('接続が切れました'); };
     cg.join(mode.bot && !mode.spectate ? { bot: true, botSkill: botSkill() } : {}); // ClientGame.join sends the protocol version and retries until WELCOME
     cg.sendLoaded(); // the arena is loaded and baked by now: lets the server release the start of the match
@@ -473,8 +549,12 @@ function reconnectRoom(room, n) {
 function lobbyUpdate(game, m) {
   if (cg !== game) return;
   lobbyState = m;
+  const mine = m.players.find((p) => p.id === game.localId);
+  // watching (picked as 観戦 in the lobby, or joined while a match runs): no own player - the 神視点 free camera
+  const watching = !m.open && !!(mine && mine.watching);
+  if (game.spectator !== watching && !game.joinedAsSpectator) { game.spectator = watching; specId = null; if (renderer) { renderer.freeCamera = null; renderer.overviewClip = null; renderer.hideId = null; } hud.spectating(null); $('god-back').classList.add('hidden'); }
   if (!m.open) {
-    if (lobbyOpen()) { $('lobby').classList.add('hidden'); if (!noLock) input.lock(); input.onLockChange(input.locked); audio.resume(); }
+    if (lobbyOpen()) { $('lobby').classList.add('hidden'); if (!noLock && !watching) input.lock(); input.onLockChange(input.locked); audio.resume(); }
     return;
   }
   hud.hideEnd();
@@ -501,29 +581,39 @@ function lobbyUpdate(game, m) {
     c.tags.innerHTML = '';
     const tag = (t, cls) => { const s = document.createElement('span'); s.className = 'lb-tag ' + cls; s.textContent = t; c.tags.appendChild(s); };
     if (p.id === m.leader) tag('リーダー', 'leader'); else tag(p.ready ? '準備OK' : '準備中', p.ready ? 'ok' : 'wait');
+    const team = m.mode === 'team', roleKey = p.role === 'spec' ? 'spec' : team ? 't' + (p.team || 1) : 'player';
+    const roleText = { spec: '観戦（神視点）', player: 'プレイヤー', t1: 'チームA', t2: 'チームB' }[roleKey];
+    if (leader) {
+      if (!c.sel) { c.sel = document.createElement('select'); c.sel.className = 'lb-role'; c.el.appendChild(c.sel); c.sel.onchange = (ev) => { const v = ev.target.value; cg && cg.transport.send({ t: 'role', id: p.id, role: v === 'spec' ? 'spec' : 'player', ...(v === 't1' ? { team: 1 } : v === 't2' ? { team: 2 } : {}) }); }; }
+      const opts = team ? [['t1', 'チームA'], ['t2', 'チームB'], ['spec', '観戦（神視点）']] : [['player', 'プレイヤー'], ['spec', '観戦（神視点）']];
+      const sig = opts.map((o) => o[0]).join();
+      if (c.sel.dataset.sig !== sig) { c.sel.dataset.sig = sig; c.sel.innerHTML = opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join(''); }
+      c.sel.value = roleKey;
+    } else { if (c.sel) { c.sel.remove(); c.sel = null; } tag(roleText, roleKey === 'spec' ? 'spec' : roleKey === 't2' ? 'tb' : roleKey === 't1' ? 'ta' : 'pl'); }
+    c.el.classList.toggle('watch', roleKey === 'spec');
     const paint = p.id === game.localId ? (loadPaint(settings.skin) || {}).d : ((game.paints.get(p.id) || {}).d);
     const key = paint ? paint.length + ':' + paint.slice(-40) : 'plain';
     if (c.key !== key) { c.key = key; renderPreview(c.cv, 'plain', PLAYER_COLORS[settings.color].hex, { data: paint || '' }); }
   }
   for (const [id, c] of lobbyCards) if (!seen.has(id)) { c.el.remove(); lobbyCards.delete(id); }
   box.querySelectorAll('.lb-card.empty').forEach((e) => e.remove());
-  if (m.players.length < 2) { const e = document.createElement('div'); e.className = 'lb-card empty'; e.textContent = '参加を待っています...'; box.appendChild(e); }
+  for (let i = m.players.length; i < 4; i++) { const e = document.createElement('div'); e.className = 'lb-card empty'; e.textContent = i < 2 ? '参加を待っています...' : '空き'; box.appendChild(e); }
   // rules
   $('lb-rules-edit').classList.toggle('hidden', !leader);
   if (leader) { $('lb-map').value = m.map; $('lb-mode').value = m.mode; $('lb-loadout').value = (m.rules && m.rules.loadout) || 'all'; $('lb-physics').value = (m.rules && m.rules.physics) || 'apex'; }
   const mapT = (MAPS.find((x) => x.id === m.map) || {}).title || m.map;
-  $('lb-rules-view').textContent = `ステージ ${mapT} ・ ${m.mode === 'arena' ? 'アリーナ' : 'デュエル'} ・ 武器 ${LOADOUT_JA[(m.rules && m.rules.loadout) || 'all'] || '全部使える'} ・ 動き ${({ apex: 'キビキビ', vq3: 'VQ3', cpm: 'CPM' })[(m.rules && m.rules.physics) || 'apex']}`;
+  $('lb-rules-view').textContent = `ステージ ${mapT} ・ ${MODE_JA[m.mode] || m.mode} ・ 武器 ${LOADOUT_JA[(m.rules && m.rules.loadout) || 'all'] || '全部使える'} ・ 動き ${({ apex: 'キビキビ', vq3: 'VQ3', cpm: 'CPM' })[(m.rules && m.rules.physics) || 'apex']}`;
   // ready button
   const me = m.players.find((p) => p.id === game.localId), others = m.players.filter((p) => p.id !== m.leader);
   const b = $('lb-ready');
   if (leader) { b.disabled = true; b.classList.remove('ready'); b.textContent = others.length ? 'メンバーの準備OKを待っています' : '参加者を待っています'; }
   else { b.disabled = false; b.classList.toggle('ready', !!(me && me.ready)); b.textContent = me && me.ready ? '準備OK！（もう一度押すと取り消し）' : '準備OK'; }
-  $('lb-note').textContent = others.length && others.every((p) => p.ready) ? 'まもなく試合が始まります' : 'リーダー以外の全員が準備OKを押すと試合が始まります';
+  $('lb-note').textContent = !m.startable ? '⚠ ' + (m.why || 'このままでは始められません') + (leader ? '' : '（リーダーが設定します）') : others.length && others.every((p) => p.ready) ? 'まもなく試合が始まります' : 'リーダー以外の全員が準備OKを押すと試合が始まります（最大4人・観戦の人は神視点で見られます）';
 }
 // The Input object is created once (its document listeners live for the page) and used by the live game.
 function ensureInput() {
   const firstTime = !input;
-  input = input || new Input(canvas, { sensitivity: settings.sens, bindings: settings.keys, requireLock: !noLock, keysAllowed: () => running && $('menu').classList.contains('hidden') && !hud.endVisible && !lobbyOpen(), onLockChange: (locked) => { $('click-to-play').classList.toggle('hidden', locked || !running || noLock || !$('menu').classList.contains('hidden') || hud.endVisible || lobbyOpen()); }, onEscape: () => { if (running && !hud.endVisible && !lobbyOpen()) { $('menu').classList.remove('hidden'); $('menu').classList.add('in-match'); quitArm(false); menuOpenedAt = performance.now(); $('click-to-play').classList.add('hidden'); status('メニューを開いています（試合は続いています）。設定を変えたら「試合に戻る」かEscで戻れます'); } }, onScoreboard: (s) => hud.scoreboard(s, cg), currentWeapon: () => cg && cg.predicted ? cg.predicted.weapon : 0, hasWeapon: (w) => cg && cg.predicted ? (cg.predicted.weapons & (1 << w)) !== 0 : true });
+  input = input || new Input(canvas, { sensitivity: settings.sens, bindings: settings.keys, requireLock: !noLock, keysAllowed: () => running && $('menu').classList.contains('hidden') && !hud.endVisible && !lobbyOpen(), onLockChange: (locked) => { $('click-to-play').classList.toggle('hidden', locked || !running || noLock || !$('menu').classList.contains('hidden') || hud.endVisible || lobbyOpen() || !!(cg && cg.spectator && !cg.joinedAsSpectator)); }, onEscape: () => { if (running && !hud.endVisible && !lobbyOpen()) { viewBeforeMatchMenu = $('menu').dataset.view; setView('settings'); $('menu').classList.remove('hidden'); $('menu').classList.add('in-match'); quitArm(false); menuOpenedAt = performance.now(); $('click-to-play').classList.add('hidden'); status('メニューを開いています（試合は続いています）。設定を変えたら「試合に戻る」かEscで戻れます'); } }, onScoreboard: (s) => hud.scoreboard(s, cg), currentWeapon: () => cg && cg.predicted ? cg.predicted.weapon : 0, hasWeapon: (w) => cg && cg.predicted ? (cg.predicted.weapons & (1 << w)) !== 0 : true });
   input.sensitivity = settings.sens;
   if (firstTime && isTouch) setupTouchControls(input, hud);
   return input;
@@ -532,7 +622,7 @@ const connectHandler = $('btn-connect').onclick; // CONNECT starts a session; du
 // Esc in a match opens the menu (settings stay usable); "試合に戻る" or Esc again closes it and recaptures the mouse
 let menuOpenedAt = 0;
 document.addEventListener('keydown', (e) => { if (e.code !== 'Escape' || listening || !running || !$('menu').classList.contains('in-match') || $('menu').classList.contains('hidden')) return; if (performance.now() - menuOpenedAt < 400) return; e.preventDefault(); resumeHandler(); });
-const resumeHandler = () => { if (running && cg) { $('menu').classList.remove('in-match'); $('menu').classList.add('hidden'); if (!noLock) input.lock(); input.onLockChange(input.locked); audio.resume(); } };
+const resumeHandler = () => { if (running && cg) { $('menu').classList.remove('in-match'); if (viewBeforeMatchMenu) { setView(viewBeforeMatchMenu); viewBeforeMatchMenu = null; } $('menu').classList.add('hidden'); if (!noLock) input.lock(); input.onLockChange(input.locked); audio.resume(); } };
 // Server-driven map / mode change (after a map vote): reload the renderer and HUD for the new map, rebuild the client
 // game, then report LOADED so the server can release the countdown. Snapshots that arrive meanwhile belong to the
 // new server game and are only applied once the client game matches it (setMap), which is why this is sequential.
@@ -542,7 +632,7 @@ let rulesTimer = 0;
 function showRules(mapId, mode, rules = {}) {
   const el = $('rules-info'); if (!el) return;
   const map = (MAPS.find((mp) => mp.id === mapId) || {}).title || mapId;
-  el.textContent = `この試合のルール：${map} ・ ${mode === 'arena' ? 'アリーナ' : 'デュエル'} ・ 武器 ${LOADOUT_JA[(rules && rules.loadout) || 'all'] || '全部使える'} ・ 動き ${({ apex: 'キビキビ', vq3: 'VQ3', cpm: 'CPM' })[(rules && rules.physics) || 'apex'] || 'キビキビ'}`;
+  el.textContent = `この試合のルール：${map} ・ ${MODE_JA[mode] || mode} ・ 武器 ${LOADOUT_JA[(rules && rules.loadout) || 'all'] || '全部使える'} ・ 動き ${({ apex: 'キビキビ', vq3: 'VQ3', cpm: 'CPM' })[(rules && rules.physics) || 'apex'] || 'キビキビ'}`;
   el.classList.remove('hidden'); clearTimeout(rulesTimer); rulesTimer = setTimeout(() => el.classList.add('hidden'), 9000);
 }
 async function changeMap(game, m) {
@@ -596,7 +686,7 @@ function quitArm(on) {
   b.textContent = on ? (host ? 'もう一度押すとやめます（相手との接続も切れます）' : 'もう一度押すとやめます') : (host && !$('menu').classList.contains('in-match') ? '部屋を閉じてホームに戻る' : 'やめてホームに戻る');
 }
 $('btn-quit').onclick = () => { if (!$('btn-quit').classList.contains('confirm')) { quitArm(true); return; } quitArm(false); stop('ホームに戻りました'); };
-function stop(reason) { if (!running && !cg && !host) return; running = false; $('lobby').classList.add('hidden'); lobbyState = null; lobbyCards.clear(); $('menu').classList.remove('in-match', 'running'); specId = null; if (renderer) renderer.freeCamera = null; hud.spectating(null); hud.hide(); $('menu').classList.remove('hidden'); $('click-to-play').classList.add('hidden'); $('btn-connect').onclick = connectHandler; status(reason); const c = cg, h = host; cg = null; host = null; if (c) c.close(); if (h) h.close(); }
+function stop(reason) { if (!running && !cg && !host) return; running = false; updateGodLabels(false); $('god-back').classList.add('hidden'); if (renderer) { renderer.overviewClip = null; renderer.hideId = null; } $('lobby').classList.add('hidden'); lobbyState = null; lobbyCards.clear(); $('menu').classList.remove('in-match', 'running'); if (viewBeforeMatchMenu) { setView(viewBeforeMatchMenu); viewBeforeMatchMenu = null; } specId = null; if (renderer) renderer.freeCamera = null; hud.spectating(null); hud.hide(); $('menu').classList.remove('hidden'); $('click-to-play').classList.add('hidden'); $('btn-connect').onclick = connectHandler; status(reason); const c = cg, h = host; cg = null; host = null; if (c) c.close(); if (h) h.close(); }
 
 function onEvent(e, predicted) {
   if (!cg) return;
@@ -645,6 +735,7 @@ function loop() {
     $('hud').classList.toggle('scoped', (renderer.scopeT || 0) > 0.5); // SR scope mask has its own reticle, hide the normal crosshair
     audio.updateListener([view.origin[0], view.origin[1], view.origin[2] + view.viewHeight], view.angles);
     hud.update(cg, view, now);
+    updateGodLabels(cg.spectator && !cg.joinedAsSpectator && specId == null);
   }
   audio.update(cg, now);
 }
@@ -676,21 +767,66 @@ function chaseCamera(r) {
 }
 // A spectator (3rd person on a full room who chose to watch) has no player of its own: the view follows one of the
 // players from behind - living ones first - and fire / jump switches to the next player.
+// 神視点 (lobby watchers): the whole map seen from straight above (the ceiling cut away), every player marked with
+// their name; clicking a name switches to that player's own first-person view, 「神視点に戻る」 goes back up.
+const godLabels = new Map(); // player id -> button
+function overviewView() {
+  const b = cg.map.bounds, cam = renderer.camera;
+  const cx = (b.mins[0] + b.maxs[0]) / 2, cy = (b.mins[1] + b.maxs[1]) / 2, sx = b.maxs[0] - b.mins[0], sy = b.maxs[1] - b.mins[1];
+  const t = Math.tan((cam.fov * Math.PI / 180) / 2), h = Math.max(sy / 2 / t, sx / 2 / (t * cam.aspect)) * 1.04;
+  renderer.overviewClip = cg.map.overviewClip ?? b.maxs[2] - 40;  // stacked maps (メカデッキ) cut lower, just above their top floor
+  renderer.freeCamera = { origin: [cx, cy, b.mins[2] + h], angles: [89.9, 90] };
+  hud.spectating('神視点', 0, 'god');
+  return { origin: [cx, cy, b.mins[2] + h], viewHeight: 0, angles: [89.9, 90, 0], velocity: [0, 0, 0], ducked: false, ground: false, dead: false, player: cg.game.players.values().next().value || null, god: true };
+}
+// name buttons over the players in the overview (positions projected through the camera of the last frame)
+function updateGodLabels(on) {
+  const box = $('god-labels');
+  if (!on) { if (godLabels.size) { for (const el of godLabels.values()) el.remove(); godLabels.clear(); } box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  const cam = renderer.camera, seen = new Set(), W = innerWidth, H = innerHeight;
+  for (const r of cg.remote.values()) {
+    const p = cg.game.players.get(r.id); if (!p || !r.snap) continue;
+    seen.add(r.id);
+    let el = godLabels.get(r.id);
+    if (!el) { el = document.createElement('button'); el.className = 'god-label'; el.onclick = () => { specId = r.id; }; box.appendChild(el); godLabels.set(r.id, el); }
+    const v = cam.position.clone().set(r.origin[0], r.origin[1], r.origin[2] + 40).project(cam);
+    el.style.left = ((v.x + 1) / 2 * W) + 'px'; el.style.top = ((1 - v.y) / 2 * H) + 'px';
+    const dead = !(r.snap.h > 0);
+    el.textContent = (r.snap.tm ? (r.snap.tm === 1 ? '[A] ' : '[B] ') : '') + r.snap.n + (dead ? '（やられ中）' : '');
+    el.classList.toggle('ta', r.snap.tm === 1); el.classList.toggle('tb', r.snap.tm === 2); el.classList.toggle('dead', dead);
+  }
+  for (const [id, el] of godLabels) if (!seen.has(id)) { el.remove(); godLabels.delete(id); }
+}
+$('god-back').onclick = () => { specId = null; };
 function spectatorView() {
   const all = [...cg.remote.values()].filter((r) => r.snap && cg.game.players.get(r.id)).sort((a, b) => a.id - b.id);
   const alive = all.filter((r) => r.snap.h > 0);
   const pool = alive.length ? alive : all;
+  const press = input.active('attack');
+  const god = !cg.joinedAsSpectator;
+  if (god) {
+    renderer.overviewClip = null; renderer.hideId = null;
+    if (specId == null || !all.some((r) => r.id === specId)) { specId = null; $('god-back').classList.add('hidden'); return overviewView(); }
+    // a clicked player's own view: their eye, their aim
+    const r = all.find((x) => x.id === specId), vh = r.snap.vh || 26;
+    renderer.freeCamera = { origin: [r.origin[0], r.origin[1], r.origin[2] + vh], angles: [r.angles[0], r.angles[1]] };
+    $('god-back').classList.remove('hidden');
+    renderer.hideId = r.id;
+    hud.spectating(r.snap.n, all.length, 'follow');
+    return { origin: [...r.origin], viewHeight: vh, angles: [r.angles[0], r.angles[1], 0], velocity: r.snap.v || [0, 0, 0], ducked: false, ground: !!r.snap.g, dead: false, player: cg.game.players.get(r.id) };
+  }
   if (!pool.length) return null;
-  const press = input.active('attack') || input.active('jump');
+  const jump = input.active('jump') || press;
   let idx = pool.findIndex((r) => r.id === specId);
-  if (idx < 0) idx = 0; else if (press && !specPrevPress) idx = (idx + 1) % pool.length;
-  specPrevPress = press;
+  if (idx < 0) idx = 0; else if (jump && !specPrevPress) idx = (idx + 1) % pool.length;
+  specPrevPress = jump;
   const r = pool[idx]; specId = r.id;
   chaseCamera(r);
   hud.spectating(r.snap.n, all.length, true);
   return { origin: [...r.origin], viewHeight: r.snap.vh || 26, angles: [r.angles[0], r.angles[1], 0], velocity: r.snap.v || [0, 0, 0], ducked: false, ground: !!r.snap.g, dead: false, player: cg.game.players.get(r.id) };
 }
 
-function DEFAULT_SETTINGS() { return { name: 'プレイヤー', server: '', sens: 5, fov: 100, vol: 0.8, interp: 2, bigCrosshair: false, lite: true, renderScale: 100, map: 'arena_duel', mode: 'duel', loadout: 'all', botSkill: 'normal', physics: 'apex', skin: 'plain', color: 5, keys: {} }; }
+function DEFAULT_SETTINGS() { return { name: 'プレイヤー', server: '', sens: 5, fov: 100, vol: 0.8, interp: 2, bigCrosshair: false, perf: false, lite: true, renderScale: 100, map: 'arena_duel', mode: 'duel', raceCourse: 'seaside', raceSkill: 'normal', loadout: 'all', botSkill: 'normal', physics: 'apex', skin: 'plain', color: 5, keys: {} }; }
 function load() { try { return { ...DEFAULT_SETTINGS(), ...JSON.parse(localStorage.getItem('arena-settings') || '{}') }; } catch { return DEFAULT_SETTINGS(); } }
 function save() { try { localStorage.setItem('arena-settings', JSON.stringify(settings)); } catch {} }

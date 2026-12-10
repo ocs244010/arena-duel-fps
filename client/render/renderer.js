@@ -123,6 +123,8 @@ export class Renderer {
     // (no bob / kicks, viewmodel hidden) for deterministic vantage shots; `afterRender(gl)` runs right after the
     // frame's last composer pass, while the drawing buffer still holds this frame (frame-exact readPixels captures).
     this.freeCamera = null; this.afterRender = null;
+    this.hideId = null;       // a player whose body is hidden (the one a spectator watches through)
+    this.overviewClip = null; // 神視点: cut everything above this height (the ceiling) and drop the fog while looking down
     this.frameStats = { draws: 0, tris: 0, programs: 0, particles: 0, bake: 0, worldVerts: 0, worldTris: 0, gpuMs: 0 };
     // GPU frame time (EXT_disjoint_timer_query_webgl2) so CPU stalls and real GPU cost can be told apart
     const gl = this.renderer.getContext();
@@ -314,6 +316,10 @@ export class Renderer {
       const fc = this.freeCamera; eye[0] = fc.origin[0]; eye[1] = fc.origin[1]; eye[2] = fc.origin[2]; pitch = fc.angles[0]; yaw = fc.angles[1]; camRoll = 0;
     }
     this.viewmodel.hidden = !!this.freeCamera;
+    // 神視点: the camera looks straight down from above the map; the near plane is pushed down to the overviewClip
+    // height, so the ceiling (and anything else above it) is simply not drawn - this works for every material
+    const wantNear = this.overviewClip != null ? Math.max(4, eye[2] - this.overviewClip) : 4;
+    if (this.camera.near !== wantNear) { this.camera.near = wantNear; this.camera.updateProjectionMatrix(); }
     const av = angleVectors([pitch, yaw, 0]);
     this.camera.position.set(eye[0], eye[1], eye[2]);
     this.camera.lookAt(eye[0] + av.forward[0], eye[1] + av.forward[1], eye[2] + av.forward[2]);
@@ -352,6 +358,8 @@ export class Renderer {
       if (cg.paints) pm.setPaint(cg.paints.get(id) || null);
       const down = traceBox(cg.game.world, r.origin, [r.origin[0], r.origin[1], r.origin[2] - 1024], [-8, -8, -24], [8, 8, 0], null, { skipFlags: 4 });
       pm.update(r.origin, r.angles, r, now, dt, down.fraction < 1 ? down.endpos[2] - 24 : undefined);
+      // watching through someone's eyes (神視点 -> a player): their own body would fill the screen
+      if (this.hideId === id) { pm.root.visible = false; pm.shadow.visible = false; }
     }
     for (const [id, pm] of this.players) if (!seen.has(id)) { pm.dispose(); this.players.delete(id); }
     // --- projectiles ---

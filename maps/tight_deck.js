@@ -31,6 +31,7 @@ const Z0 = 0, ZS = 48, Z1 = 96, ZJ = 128, ZL = 144, Z2 = 192, Z3 = 224;
 
 export function build(m) {
   m.title = meta.title; m.author = meta.author;
+  m.overviewClip = 300;   // 神視点: cut just above the top floor (224) so the upper rooms are seen from above
   meta.rooms.length = 0; meta.corridorSamples.length = 0;
   m.ambient = { sky: '#05070d', fog: ['#05070d', 1200, 5200], hemi: ['#5c7aa8', '#1c1a18', 0.24], sun: null, music: 'arena' };
 
@@ -163,7 +164,7 @@ export function build(m) {
   );
 
   // ---------------- items ----------------
-  const I = (type, x, y, floorZ) => m.item(type, [x, y, floorZ + 20], { floorZ });
+  const I = (type, x, y, floorZ) => { if (m.withItems) m.item(type, [x, y, floorZ + 20], { floorZ }); };  // no pickups in play (see loadMap)
   I('mega', -736, -736, 16);            // Mega pit SW pocket, on its plinth (z 0 level)
   I('armorRed', -736, 752, Z2 + 16);    // RA pocket, on its plinth (z 192 level)
   I('weaponRail', -576, 32, Z1);        // west mid, centre-south

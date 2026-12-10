@@ -1,0 +1,314 @@
+// Kart race simulation: karts, drifting with mini-turbos, items, CPU drivers, laps and places. No three.js and no DOM:
+// race.js draws it and feeds the player's input, tests/race.test.mjs runs whole races headless.
+// Z up; a kart is a point on the track surface with a heading, a speed and a little vertical motion (hops, ramps).
+import { ROAD_HALF, WALL } from './track.js';
+
+export const LAPS = 3;
+export const KART_R = 30;
+const VMAX = 1150;              // top speed on asphalt
+const BOOST_V = 1.32;           // top speed while boosting
+const OFFROAD_V = 0.55;         // top speed on grass
+const GRAV = 1700;
+export const DRIFT_LEVELS = [1.0, 2.0, 3.0];   // charge needed for the blue / orange / purple mini-turbo
+const DRIFT_BOOST = [0.6, 1.05, 1.5];          // its boost length (s)
+export const ITEM_JA = { dash: 'ダッシュ', dash3: 'トリプルダッシュ', banana: 'バナナ', green: 'こうら', red: '追いかけこうら', star: 'むてき' };
+export const CPU_SKILL = { easy: 0.85, normal: 0.93, hard: 1.0 };
+
+// tiny deterministic RNG (tests replay the same race)
+function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+const wrapA = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+// racers: [{ name, color, player: bool }...] in grid order (first = pole). opts: { skill: 'normal', seed, laps }
+export function createRace(track, racers, opts = {}) {
+  const R = rng(opts.seed || 12345);
+  const laps = opts.laps || LAPS;
+  const skill = CPU_SKILL[opts.skill] || CPU_SKILL.normal;
+  const karts = racers.map((r, i) => {
+    const s = -120 - i * 115, lat = (i % 2 ? -1 : 1) * 130;
+    const p = track.point(s, lat), loc = track.locate(p[0], p[1]);
+    return {
+      id: i, name: r.name, color: r.color, player: !!r.player,
+      x: p[0], y: p[1], z: p[2], vz: 0, air: false, yaw: loc.yaw, speed: 0, steer: 0,
+      idx: loc.idx, s: loc.s, lat: loc.lat, prog: s, place: i + 1,
+      drift: 0, driftT: 0, driftLevel: 0, driftHeld: false, boostT: 0, spinT: 0, tumbleT: 0, starT: 0, trick: false, trickT: 0,
+      item: null, itemCount: 0, rollT: 0, offroad: false, finished: false, finishT: 0, lastLap: 0,
+      // CPU
+      lane: (R() * 2 - 1) * 140, laneT: R() * 10, cornerT: 0, itemWait: 1 + R() * 3, startBoost: R() < 0.5, mood: R(),
+      wheel: 0, visYaw: 0,
+    };
+  });
+  const boxes = [];
+  for (const s of track.itemRows) for (let k = -2; k <= 2; k++) { const p = track.point(s, k * 110); boxes.push({ x: p[0], y: p[1], z: p[2], s, lat: k * 110, downT: 0 }); }
+  return { track, karts, boxes, objs: [], t: -3.2, laps, skill, rng: R, events: [], over: false, overT: 0, startHeld: new Map(), nextObj: 1 };
+}
+
+const emit = (st, e) => st.events.push(e);
+
+// input for the player kart: { throttle, brake, steer (-1..1), drift (held), item (pressed this step), trick (pressed) }
+export function stepRace(st, dt, input = {}) {
+  const T = st.track, L = T.length;
+  const prevT = st.t; st.t += dt;
+  // countdown beeps (3, 2, 1, GO)
+  for (const c of [-3, -2, -1, 0]) if (prevT < c && st.t >= c) emit(st, { type: c < 0 ? 'count' : 'go', n: -c });
+  for (const k of st.karts) {
+    const inp = k.player && !k.finished && input ? input : cpuInput(st, k, dt);  // after the finish line the CPU drives you
+    if (st.t < 0) {
+      // start boost: throttle first pressed in the last 0.7 s before GO
+      if (inp.throttle && !st.startHeld.has(k.id)) st.startHeld.set(k.id, st.t);
+      if (!inp.throttle) st.startHeld.delete(k.id);
+      continue;
+    }
+    if (prevT < 0) { const t0 = st.startHeld.get(k.id); if (k.player ? (t0 !== undefined && t0 > -0.75) : k.startBoost) { k.boostT = 0.9; emit(st, { type: 'boost', id: k.id, start: true }); } }
+    stepKart(st, k, inp, dt);
+  }
+  if (st.t >= 0) { collideKarts(st); stepObjects(st, dt); stepBoxes(st, dt); }
+  // places by progress (finished karts keep their finishing order)
+  const order = [...st.karts].sort((a, b) => (a.finished && b.finished ? a.finishT - b.finishT : a.finished ? -1 : b.finished ? 1 : b.prog - a.prog));
+  order.forEach((k, i) => { k.place = i + 1; });
+  // the race ends once the player is in and every CPU is in (or 20 s after the player)
+  const me = st.karts.find((k) => k.player);
+  if (!st.over && ((me && me.finished && (st.karts.every((k) => k.finished) || st.t - me.finishT > 20)) || (!me && st.karts.every((k) => k.finished)))) { st.over = true; st.overT = st.t; }
+}
+
+function stepKart(st, k, inp, dt) {
+  const T = st.track, L = T.length;
+  const loc = T.locate(k.x, k.y, k.idx);
+  const groundZ = loc.z;
+  k.offroad = Math.abs(loc.lat) > ROAD_HALF + 20;
+  const stunned = k.spinT > 0 || k.tumbleT > 0;
+  if (k.spinT > 0) k.spinT -= dt; if (k.tumbleT > 0) k.tumbleT -= dt; if (k.starT > 0) k.starT -= dt; if (k.boostT > 0) k.boostT -= dt; if (k.trickT > 0) k.trickT -= dt;
+  // ---- top speed for this moment ----
+  let vmax = VMAX * (k.player ? 1 : st.skill * k.rubber || st.skill);
+  if (k.offroad && k.boostT <= 0 && k.starT <= 0) vmax *= OFFROAD_V;
+  if (k.boostT > 0 || k.starT > 0) vmax = VMAX * BOOST_V;
+  if (k.drift) vmax *= 0.97;
+  // ---- throttle / brake ----
+  if (stunned) k.speed -= k.speed * (k.tumbleT > 0 ? 3.2 : 2.2) * dt;
+  else if (k.boostT > 0 || k.starT > 0) k.speed = Math.min(vmax, k.speed + 2600 * dt);
+  else if (inp.throttle && !inp.brake) {
+    if (k.speed < vmax) k.speed = Math.min(vmax, k.speed + (vmax - k.speed) * 1.5 * dt + 120 * dt);
+    else k.speed -= (k.speed - vmax) * 2.4 * dt;
+  } else if (inp.brake) {
+    if (k.speed > 0) k.speed = Math.max(0, k.speed - 2200 * dt); else k.speed = Math.max(-360, k.speed - 700 * dt);
+  } else k.speed -= k.speed * 0.9 * dt;
+  if (k.speed > vmax && !(inp.throttle)) k.speed -= (k.speed - vmax) * 2.4 * dt;
+  // ---- steering and drifting ----
+  const steerIn = stunned ? 0 : clamp(inp.steer || 0, -1, 1);
+  k.steer += (steerIn - k.steer) * Math.min(1, dt * 10);
+  const canDrift = !stunned && (!k.air || k.hop) && k.speed > 480;
+  if (inp.drift && !k.driftHeld && !k.air && !stunned) { k.vz = 230; k.air = true; k.hop = true; } // the hop that starts a drift
+  if (inp.drift && !k.drift && canDrift && Math.abs(steerIn) > 0.3 && (k.hop || !k.air)) { k.drift = Math.sign(steerIn); k.driftT = 0; k.driftLevel = 0; }
+  if (k.drift && (!inp.drift || k.speed < 380 || stunned)) {
+    // release: the mini-turbo for the colour reached
+    if (!stunned && k.driftLevel > 0) { k.boostT = Math.max(k.boostT, DRIFT_BOOST[k.driftLevel - 1]); emit(st, { type: 'boost', id: k.id, level: k.driftLevel }); }
+    k.drift = 0; k.driftT = 0; k.driftLevel = 0;
+  }
+  k.driftHeld = !!inp.drift;
+  let yawRate;
+  if (k.drift) {
+    const along = k.steer * k.drift;                   // -1 (steer out) .. 1 (steer in)
+    yawRate = k.drift * (1.3 + 0.95 * along);
+    k.driftT += dt * (0.75 + 0.55 * Math.max(0, along));
+    const lvl = k.driftT >= DRIFT_LEVELS[2] ? 3 : k.driftT >= DRIFT_LEVELS[1] ? 2 : k.driftT >= DRIFT_LEVELS[0] ? 1 : 0;
+    if (lvl !== k.driftLevel) { k.driftLevel = lvl; emit(st, { type: 'driftLevel', id: k.id, level: lvl }); }
+  } else {
+    const sp = Math.abs(k.speed);
+    yawRate = k.steer * 2.35 * Math.min(1, sp / 320) * (1 - 0.28 * Math.min(1, sp / VMAX)) * Math.sign(k.speed || 1);
+  }
+  if (k.air && !k.hop) yawRate *= 0.35;
+  if (k.spinT > 0) k.visYaw += dt * 14; else if (k.tumbleT > 0) k.visYaw += dt * 9; else k.visYaw = 0;
+  k.yaw = wrapA(k.yaw + yawRate * dt);
+  // ---- move ----
+  const cx = Math.cos(k.yaw), cy = Math.sin(k.yaw);
+  k.x += cx * k.speed * dt; k.y += cy * k.speed * dt;
+  let loc2 = T.locate(k.x, k.y, loc.idx);
+  // barrier: slide along it, lose speed, cancel the drift
+  const lim = WALL - KART_R;
+  if (Math.abs(loc2.lat) > lim) {
+    const side = Math.sign(loc2.lat), over = Math.abs(loc2.lat) - lim;
+    const tx = T.tan[loc2.idx * 2], ty = T.tan[loc2.idx * 2 + 1];
+    k.x -= -ty * side * over; k.y -= tx * side * over;
+    const rel = wrapA(k.yaw - loc2.yaw);
+    const into = Math.sin(rel) * side;                // >0: heading into this wall
+    if (into > 0.05) {
+      k.yaw = wrapA(loc2.yaw + (Math.abs(rel) > Math.PI / 2 ? Math.PI : 0) - Math.sin(rel) * 0.25 * (Math.abs(rel) > Math.PI / 2 ? -1 : 1));
+      const hit = Math.abs(k.speed) * into;
+      k.speed *= 1 - Math.min(0.55, into * 0.9);
+      if (hit > 150) emit(st, { type: 'wall', id: k.id, power: hit });
+      if (k.drift) { k.drift = 0; k.driftT = 0; k.driftLevel = 0; }
+    }
+    loc2 = T.locate(k.x, k.y, loc2.idx);
+  }
+  // ---- vertical: follow the road, hops and the ramp ----
+  if (!k.air) {
+    k.z = loc2.z;
+    for (const r of T.ramps) { const d = ((loc2.s - r.s) % L + L) % L; if (d < r.len && k.speed > 300 && Math.abs(loc2.lat) < ROAD_HALF) { k.air = true; k.vz = 480 + k.speed * 0.22; k.hop = false; k.trick = false; emit(st, { type: 'ramp', id: k.id }); break; } }
+  } else {
+    k.z += k.vz * dt; k.vz -= GRAV * dt;
+    if (!k.hop && inp.trick && !k.trick && !stunned) { k.trick = true; k.trickT = 0.45; emit(st, { type: 'trick', id: k.id }); }
+    if (k.z <= loc2.z) { k.z = loc2.z; k.vz = 0; k.air = false; if (k.trick) { k.boostT = Math.max(k.boostT, 0.7); emit(st, { type: 'boost', id: k.id, trick: true }); } k.trick = false; k.hop = false; }
+  }
+  // ---- dash panels ----
+  if (!k.air) for (const d of T.dash) { const ds = ((loc2.s - d.s) % L + L) % L; if (ds < d.len && Math.abs(loc2.lat - d.lat) < d.half) { if (k.boostT < 0.9) emit(st, { type: 'boost', id: k.id, panel: true }); k.boostT = Math.max(k.boostT, 1.0); } }
+  // ---- progress along the lap (unwrapped) ----
+  let ds = loc2.s - k.s; if (ds < -L / 2) ds += L; if (ds > L / 2) ds -= L;
+  if (!k.finished) k.prog += ds;
+  k.idx = loc2.idx; k.s = loc2.s; k.lat = loc2.lat;
+  const lap = Math.floor(k.prog / L);
+  if (!k.finished && lap > k.lastLap) {
+    k.lastLap = lap;
+    if (lap >= st.laps) { k.finished = true; k.finishT = st.t; emit(st, { type: 'finish', id: k.id }); }
+    else emit(st, { type: 'lap', id: k.id, lap: lap + 1, final: lap + 1 === st.laps });
+  }
+  k.wheel += k.speed * dt / 8;
+  // ---- items ----
+  if (k.rollT > 0) { k.rollT -= dt; if (k.rollT <= 0) { k.item = rollItem(st, k); k.itemCount = k.item === 'dash3' ? 3 : 1; emit(st, { type: 'itemGot', id: k.id, item: k.item }); } }
+  else if (k.item && inp.item && !stunned) useItem(st, k);
+}
+
+// position-weighted item table: the leader gets defence, the back of the pack gets the catch-up items
+function rollItem(st, k) {
+  const n = st.karts.length, f = (k.place - 1) / Math.max(1, n - 1);
+  const table = f < 0.15 ? [['banana', 45], ['green', 35], ['dash', 20]]
+    : f < 0.6 ? [['green', 25], ['red', 22], ['dash', 25], ['banana', 18], ['dash3', 10]]
+    : [['dash3', 26], ['red', 26], ['dash', 18], ['star', 18], ['green', 12]];
+  let r = st.rng() * table.reduce((a, b) => a + b[1], 0);
+  for (const [it, w] of table) { if ((r -= w) < 0) return it; }
+  return table[0][0];
+}
+
+function useItem(st, k) {
+  const it = k.item, cx = Math.cos(k.yaw), cy = Math.sin(k.yaw);
+  emit(st, { type: 'itemUse', id: k.id, item: it });
+  if (it === 'dash' || it === 'dash3') { k.boostT = Math.max(k.boostT, 1.2); if (--k.itemCount <= 0) k.item = null; return; }
+  if (it === 'star') { k.starT = 7; k.item = null; return; }
+  if (it === 'banana') { st.objs.push({ id: st.nextObj++, type: 'banana', x: k.x - cx * 62, y: k.y - cy * 62, z: k.z, idx: k.idx, owner: k.id, age: 0 }); k.item = null; return; }
+  // shells fly from the front of the kart
+  const o = { id: st.nextObj++, type: it, x: k.x + cx * 50, y: k.y + cy * 50, z: k.z, yaw: k.yaw, idx: k.idx, owner: k.id, age: 0, bounces: 0, speed: it === 'red' ? 1900 : 2050 };
+  if (it === 'red') { const ahead = st.karts.find((o2) => o2.place === k.place - 1); o.target = ahead ? ahead.id : -1; }
+  st.objs.push(o); k.item = null;
+}
+
+function hitKart(st, k, kind, by) {
+  if (k.starT > 0 || k.tumbleT > 0) return false;
+  if (kind === 'spin') { k.spinT = 0.9; k.speed *= 0.35; } else { k.tumbleT = 1.3; k.vz = 300; k.air = true; k.hop = true; }
+  k.drift = 0; k.driftT = 0; k.driftLevel = 0; k.boostT = 0;
+  emit(st, { type: 'hit', id: k.id, kind, by });
+  return true;
+}
+
+function stepObjects(st, dt) {
+  const T = st.track;
+  for (const o of st.objs) {
+    o.age += dt;
+    if (o.type === 'banana') continue;
+    // homing: straight at a close target, otherwise along the course towards it
+    if (o.type === 'red' && o.target >= 0) {
+      const tk = st.karts[o.target];
+      let tx, ty;
+      if (Math.hypot(tk.x - o.x, tk.y - o.y) < 900) { tx = tk.x; ty = tk.y; }
+      else { const loc = T.locate(o.x, o.y, o.idx); const p = T.point(loc.s + 320, tk.lat * 0.5); tx = p[0]; ty = p[1]; }
+      const want = Math.atan2(ty - o.y, tx - o.x), d = wrapA(want - o.yaw);
+      o.yaw = wrapA(o.yaw + clamp(d, -5 * dt, 5 * dt));
+    }
+    o.x += Math.cos(o.yaw) * o.speed * dt; o.y += Math.sin(o.yaw) * o.speed * dt;
+    const loc = T.locate(o.x, o.y, o.idx); o.idx = loc.idx; o.z = loc.z;
+    const lim = WALL - 16;
+    if (Math.abs(loc.lat) > lim) {
+      const side = Math.sign(loc.lat), over = Math.abs(loc.lat) - lim, tx = T.tan[loc.idx * 2], ty = T.tan[loc.idx * 2 + 1];
+      o.x -= -ty * side * over * 2; o.y -= tx * side * over * 2;
+      o.yaw = wrapA(2 * loc.yaw - o.yaw); // mirror across the wall
+      if (o.type === 'green') o.bounces++;
+    }
+    if (o.age > (o.type === 'red' ? 9 : 7) || o.bounces > 6) o.dead = true;
+  }
+  // hits: shells and bananas vs karts, shells vs bananas / shells
+  for (const o of st.objs) {
+    if (o.dead) continue;
+    for (const k of st.karts) {
+      if (k.finished && !k.player) continue;
+      if (o.owner === k.id && o.age < (o.type === 'banana' ? 0.6 : 0.35)) continue;
+      const r = o.type === 'banana' ? 40 : 46;
+      if (Math.hypot(k.x - o.x, k.y - o.y) < r && Math.abs(k.z - o.z) < 60) { o.dead = true; hitKart(st, k, o.type === 'banana' ? 'spin' : 'tumble', o.owner); break; }
+    }
+  }
+  for (let i = 0; i < st.objs.length; i++) for (let j = i + 1; j < st.objs.length; j++) {
+    const a = st.objs[i], b = st.objs[j];
+    if (a.dead || b.dead || (a.type === 'banana' && b.type === 'banana')) continue;
+    if (Math.hypot(a.x - b.x, a.y - b.y) < 40) { a.dead = b.dead = true; emit(st, { type: 'clash', x: a.x, y: a.y, z: a.z }); }
+  }
+  st.objs = st.objs.filter((o) => !o.dead);
+}
+
+function stepBoxes(st, dt) {
+  for (const b of st.boxes) {
+    if (b.downT > 0) { b.downT -= dt; continue; }
+    for (const k of st.karts) {
+      if (Math.hypot(k.x - b.x, k.y - b.y) < 52 && Math.abs(k.z - b.z) < 80) {
+        b.downT = 2.5; emit(st, { type: 'box', id: k.id, x: b.x, y: b.y, z: b.z });
+        if (!k.item && k.rollT <= 0 && !k.finished) { k.rollT = 1.0; emit(st, { type: 'roll', id: k.id }); }
+        break;
+      }
+    }
+  }
+}
+
+function collideKarts(st) {
+  const K = st.karts;
+  for (let i = 0; i < K.length; i++) for (let j = i + 1; j < K.length; j++) {
+    const a = K[i], b = K[j];
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+    if (d >= KART_R * 2 || d < 1e-3 || Math.abs(a.z - b.z) > 50) continue;
+    const push = (KART_R * 2 - d) / 2, nx = dx / d, ny = dy / d;
+    a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
+    if (a.starT > 0 && b.starT <= 0) hitKart(st, b, 'tumble', a.id);
+    else if (b.starT > 0 && a.starT <= 0) hitKart(st, a, 'tumble', b.id);
+    else { a.speed *= 0.985; b.speed *= 0.985; st.events.push({ type: 'bump', a: a.id, b: b.id }); }
+  }
+}
+
+// ---- CPU drivers ----
+function cpuInput(st, k, dt) {
+  const T = st.track, L = T.length;
+  const me = st.karts.find((o) => o.player);
+  // gentle rubber band towards the player
+  k.rubber = 1;
+  if (me) { const gap = k.prog - me.prog; k.rubber = gap > 1800 ? 0.95 : gap < -1800 ? 1.07 : 1; }
+  if (k.finished) k.rubber = 0.8;
+  k.laneT += dt; if (k.laneT > 6) { k.laneT = 0; k.lane = (st.rng() * 2 - 1) * 150; }
+  const look = 260 + Math.max(0, k.speed) * 0.42;
+  const kAhead = T.curvAhead(k.s + 80, look + 200);
+  // racing line: hug the inside of the next corner, keep the personal lane on straights
+  let line = clamp(k.lane * (1 - Math.min(1, Math.abs(kAhead) * 500)) + clamp(kAhead * 70000, -230, 230), -270, 270);
+  // dodge bananas lying on the line ahead
+  for (const o of st.objs) if (o.type === 'banana') {
+    const lo = T.locate(o.x, o.y, o.idx); let ahead = lo.s - k.s; if (ahead < 0) ahead += L;
+    if (ahead > 40 && ahead < 650 && Math.abs(lo.lat - line) < 90) line = lo.lat + (lo.lat > 0 ? -150 : 150);
+  }
+  const p = T.point(k.s + look, line);
+  const want = Math.atan2(p[1] - k.y, p[0] - k.x), d = wrapA(want - k.yaw);
+  const steer = clamp(d * 2.6, -1, 1);
+  // corner speed: slow for hairpins only
+  const kMax = Math.abs(T.curvAhead(k.s, 900));
+  const vCorner = kMax > 1e-4 ? Math.sqrt(2500 / kMax) : 1e9;
+  const brake = k.speed > vCorner + 60;
+  // a "drift" through long bends: a mini-turbo on the exit
+  if (Math.abs(T.curv[k.idx]) > 1 / 1100 && k.speed > 500) k.cornerT += dt; else { if (k.cornerT > 1.2 && k.mood > 0.25) k.boostT = Math.max(k.boostT, k.cornerT > 2.2 ? 0.9 : 0.55); k.cornerT = 0; }
+  // items
+  let item = false;
+  if (k.item && k.rollT <= 0) {
+    k.itemWait -= dt;
+    if (k.itemWait <= 0) {
+      const it = k.item;
+      if (it === 'dash' || it === 'dash3') item = Math.abs(kAhead) < 1 / 2500;
+      else if (it === 'star' || it === 'red') item = true;
+      else if (it === 'banana') item = st.karts.some((o) => o !== k && o.prog < k.prog && k.prog - o.prog < 500) || k.itemWait < -6;
+      else if (it === 'green') item = st.karts.some((o) => { if (o === k || o.prog <= k.prog || o.prog - k.prog > 1300) return false; const a = Math.atan2(o.y - k.y, o.x - k.x); return Math.abs(wrapA(a - k.yaw)) < 0.12; }) || k.itemWait < -8;
+      if (item) k.itemWait = 0.8 + st.rng() * 2.5;
+    }
+  }
+  return { throttle: !brake, brake, steer, drift: false, item, trick: k.air && !k.hop && st.rng() < 0.05 };
+}
+
+export function raceTimeText(t) { if (!(t >= 0)) return '-:--.---'; const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s < 10 ? '0' : ''}${s.toFixed(3)}`; }

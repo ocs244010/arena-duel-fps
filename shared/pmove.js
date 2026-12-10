@@ -366,7 +366,7 @@ function stepSlideMove(ps, pml, gravity, mins, maxs) {
   let down = [startO[0], startO[1], startO[2] - PM.stepSize];
   let tr = pml.trace(startO, down, mins, maxs);
   // never step up when you still have up velocity
-  if (ps.velocity[2] > 0 && (tr.fraction === 1 || tr.plane.n[2] < 0.7)) return;
+  if (ps.velocity[2] > 0 && (tr.fraction === 1 || !tr.plane || tr.plane.n[2] < 0.7)) return;
   const downO = copy(ps.origin), downV = copy(ps.velocity);
   const up = [startO[0], startO[1], startO[2] + PM.stepSize];
   tr = pml.trace(startO, up, mins, maxs);
@@ -379,7 +379,7 @@ function stepSlideMove(ps, pml, gravity, mins, maxs) {
   down = [ps.origin[0], ps.origin[1], ps.origin[2] - stepSize];
   tr = pml.trace(ps.origin, down, mins, maxs);
   if (!tr.allsolid) ps.origin = copy(tr.endpos);
-  if (tr.fraction < 1) ps.velocity = clipVelocity(ps.velocity, tr.plane.n, PM.overclip);
+  if (tr.fraction < 1 && tr.plane) ps.velocity = clipVelocity(ps.velocity, tr.plane.n, PM.overclip);  // no plane: started inside a brush
   // use the step move only if it got further than the slide move
   const d1 = (ps.origin[0] - startO[0]) ** 2 + (ps.origin[1] - startO[1]) ** 2;
   const d2 = (downO[0] - startO[0]) ** 2 + (downO[1] - startO[1]) ** 2;

@@ -13,7 +13,7 @@ import { buildNavGraph, findPath } from '../shared/bot.js';
 import { traceBox, pointContents } from '../shared/trace.js';
 import { PM, ITEMS, EV } from '../shared/constants.js';
 
-const map = await loadMap('tight_deck');
+const map = await loadMap('tight_deck', { items: true });
 const game = new Game(map, { mode: 'duel', seed: 1 });
 const world = game.world;
 const nav = buildNavGraph(game);
