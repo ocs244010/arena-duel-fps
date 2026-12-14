@@ -62,7 +62,7 @@
     <div class="es-next">
       <div class="es-row">
         <label>次のステージ <select id="es-map"></select></label>
-        <label>モード <select id="es-mode"><option value="duel">デュエル</option><option value="arena">アリーナ</option><option value="ffa">個人戦（2〜4人）</option><option value="team">チーム戦（2〜4人）</option></select></label>
+        <label>モード <select id="es-mode"><option value="duel">デュエル（5分間で倒した数）</option><option value="arena">ラウンド制（1キルで決着）</option><option value="ffa">個人戦（2〜4人）</option><option value="team">チーム戦（2〜4人）</option></select></label>
         <label>武器 <select id="es-loadout"><option value="all">全部使える</option><option value="ak">AKだけ</option><option value="sr">SRだけ</option><option value="handgun">ハンドガンだけ</option><option value="knife">ナイフだけ</option></select></label>
         <label>動き <select id="es-physics"><option value="apex">キビキビ</option><option value="vq3">VQ3</option><option value="cpm">CPM</option></select></label>
         <button id="es-rematch" class="primary">再戦</button>
@@ -109,7 +109,7 @@
     <div class="lb-rules">
       <div id="lb-rules-edit" class="lb-rules-edit hidden">
         <label>ステージ <select id="lb-map"></select></label>
-        <label>モード <select id="lb-mode"><option value="duel">デュエル</option><option value="arena">アリーナ</option><option value="ffa">個人戦（2〜4人）</option><option value="team">チーム戦（2〜4人）</option></select></label>
+        <label>モード <select id="lb-mode"><option value="duel">デュエル（5分間で倒した数）</option><option value="arena">ラウンド制（1キルで決着）</option><option value="ffa">個人戦（2〜4人）</option><option value="team">チーム戦（2〜4人）</option></select></label>
         <label>武器 <select id="lb-loadout"><option value="all">全部使える</option><option value="ak">AKだけ</option><option value="sr">SRだけ</option><option value="handgun">ハンドガンだけ</option><option value="knife">ナイフだけ</option></select></label>
         <label>動き <select id="lb-physics"><option value="apex">キビキビ</option><option value="vq3">VQ3</option><option value="cpm">CPM</option></select></label>
       </div>
@@ -121,26 +121,33 @@
 </div>
 <div id="menu">
   <div id="char-card">
-    <div id="cc-name" class="cc-name"></div>
+    <input id="name" class="cc-name" maxlength="24" value="" placeholder="名前を入力" title="クリックして名前を変える" spellcheck="false">
+    <span class="cc-name-hint">名前はクリックで変えられる</span>
     <canvas id="skin-preview" width="180" height="240" title="あなたのキャラ"></canvas>
     <button id="btn-wardrobe" class="cc-btn">更衣室</button>
   </div>
   <div class="panel">
     <h1 class="mc-logo">ARENA DUEL</h1>
-    <p class="sub v-home">撃ち合いアリーナFPS</p>
+    <div class="view-bar"><button class="view-back">戻る</button><span class="view-title"></span></div>
+    <p class="sub v-home">撃ち合いFPSとカートレース</p>
     <div class="home-btns v-home">
+      <button class="mc-btn" data-go="fps">FPS</button>
+      <button class="mc-btn" data-go="race">レース</button>
+    </div>
+    <div class="home-btns v-fps">
       <button class="mc-btn" data-go="solo">ひとりで</button>
       <button class="mc-btn" data-go="multi">みんなと</button>
       <button class="mc-btn" data-go="settings">設定</button>
     </div>
-    <div class="view-bar"><button class="view-back">戻る</button><span class="view-title"></span></div>
+    <div class="home-btns v-race">
+      <button class="mc-btn" data-go="race-solo">ひとりで</button>
+      <button class="mc-btn" data-go="race-multi">みんなと</button>
+      <button class="mc-btn" data-go="race-settings">設定</button>
+    </div>
     <button id="btn-resume" class="primary">試合に戻る（Esc）</button>
     <button id="btn-quit">やめてホームに戻る</button>
     <button id="btn-connect" class="gone" tabindex="-1">接続</button>
     <input id="server" type="hidden" value="">
-    <div class="menu-sec v-multi v-settings">
-      <label>名前 <input id="name" maxlength="24" value=""></label>
-    </div>
     <div class="menu-sec pre v-multi" id="p2p-panel">
       <div class="sec-h">友達と対戦</div>
       <p class="sec-help">どちらか1人が「部屋を作る」を押し、出てきたコードを相手に送ります。相手はコードを入れて「参加」を押します</p>
@@ -155,32 +162,55 @@
       </details>
     </div>
     <div class="menu-sec pre v-solo">
-      <div class="sec-h">ボットと練習</div>
-      <div class="row"><select id="bot-skill"><option value="easy">かんたん</option><option value="normal">ふつう</option><option value="hard">むずかしい</option><option value="pro">プロ</option></select><button id="btn-practice">ボットと練習</button></div>
-      <span class="blurb">ボットの強さ（反応の速さ・狙いの正確さ）</span>
-    </div>
-    <div class="menu-sec pre v-solo">
-      <div class="sec-h">試合のルール <span class="sec-note">練習で使われます（友達との対戦はロビーで決めます）</span></div>
+      <div class="sec-h">試合のルール <span class="sec-note">友達との対戦のルールはロビーで決めます</span></div>
       <label>ステージ <select id="map"></select><span id="map-blurb" class="blurb"></span></label>
-      <label>モード <select id="mode"><option value="duel">デュエル</option><option value="arena">アリーナ</option><option value="ffa">個人戦（2〜4人）</option><option value="team">チーム戦（2〜4人）</option></select><span id="mode-blurb" class="blurb"></span></label>
+      <label>モード <select id="mode"><option value="duel">デュエル（5分間で倒した数）</option><option value="arena">ラウンド制（1キルで決着）</option><option value="ffa">個人戦（2〜4人）</option><option value="team">チーム戦（2〜4人）</option></select><span id="mode-blurb" class="blurb"></span></label>
       <label>武器 <select id="loadout"><option value="all">全部使える</option><option value="ak">AKだけ</option><option value="sr">SRだけ</option><option value="handgun">ハンドガンだけ</option><option value="knife">ナイフだけ</option></select><span id="loadout-blurb" class="blurb"></span></label>
       <label>動き <select id="physics"><option value="apex">キビキビ（おすすめ）</option><option value="vq3">VQ3（元の動き）</option><option value="cpm">CPM（上級者向け）</option></select><span id="physics-blurb" class="blurb"></span></label>
     </div>
-    <details id="settings" class="menu-sec v-settings" open><summary class="sec-h">設定（マウス・画面）</summary>
-      <label>マウス感度 <input id="sens" type="range" min="1" max="20" step="0.5" value="5"><span id="sens-v">5</span></label>
-      <span class="blurb set-help">マウスを動かしたときの振り向く速さ。大きいほど少しの動きで大きく向きが変わる</span>
-      <label>視野角 <input id="fov" type="range" min="80" max="130" step="1" value="100"><span id="fov-v">100</span></label>
-      <span class="blurb set-help">画面に映る範囲の広さ（度）。大きいほど周りが見えるが、遠くの物は小さく見える</span>
+    <div class="menu-sec pre v-solo solo-start">
+      <label>ボットの強さ <select id="bot-skill"><option value="easy">かんたん</option><option value="normal">ふつう</option><option value="hard">むずかしい</option><option value="pro">プロ</option></select><span class="blurb">反応の速さと狙いの正確さが変わる</span></label>
+      <button id="btn-practice" class="primary big">ボットと練習を始める</button>
+    </div>
+    <div class="menu-sec v-race-multi" id="rr-panel">
+      <div class="sec-h">友達とレース</div>
+      <p class="sec-help">どちらか1人が「部屋を作る」を押し、出てきたコードを友達に送ります。友達はコードを入れて「参加」を押します。最大8人で、足りない分はCPUが走ります</p>
+      <div class="row" id="rr-entry"><button id="rr-host" class="primary">部屋を作る</button><input id="rr-code-in" placeholder="コードを入力" maxlength="12" autocapitalize="characters" spellcheck="false"><button id="rr-join">参加</button></div>
+      <div id="rr-box" class="hidden">ルームコード <b id="rr-code"></b> <button id="rr-copy">コードをコピー</button><button id="rr-copy-link">リンクをコピー</button></div>
+      <div id="rr-status"></div>
+      <ul id="rr-members"></ul>
+    </div>
+    <div class="menu-sec v-race-solo v-race-multi" id="race-opts">
+      <div class="sec-h">レースのルール <span class="sec-note" id="race-opts-note">CPU 7台と3周で競争。あなたのキャラがカートに乗ります</span></div>
+      <label>コース <select id="race-course"></select><span id="race-course-blurb" class="blurb"></span></label>
+      <label>CPUの強さ <select id="race-skill"><option value="easy">かんたん</option><option value="normal">ふつう</option><option value="hard">むずかしい</option></select><span class="blurb">CPUの速さが変わる</span></label>
+    </div>
+    <div class="menu-sec v-race-solo solo-start">
+      <button id="btn-race" class="primary big">レースを始める</button>
+    </div>
+    <div class="menu-sec v-race-multi solo-start hidden" id="rr-actions">
+      <button id="rr-start" class="primary big">レースを始める</button><button id="rr-leave">部屋を出る</button>
+    </div>
+    <div class="menu-sec v-race-settings">
+      <div class="sec-h">レースの操作</div>
+      <table id="race-keys" class="race-keys"></table>
+    </div>
+    <details id="settings" class="menu-sec v-settings v-race-settings" open><summary class="sec-h">設定（マウス・画面）</summary>
+      <label class="v-settings">マウス感度 <input id="sens" type="range" min="1" max="20" step="0.5" value="5"><span id="sens-v">5</span></label>
+      <span class="blurb set-help v-settings">マウスを動かしたときの振り向く速さ。大きいほど少しの動きで大きく向きが変わる</span>
+      <label class="v-settings">視野角 <input id="fov" type="range" min="80" max="130" step="1" value="100"><span id="fov-v">100</span></label>
+      <span class="blurb set-help v-settings">画面に映る範囲の広さ（度）。大きいほど周りが見えるが、遠くの物は小さく見える</span>
       <label>音量 <input id="vol" type="range" min="0" max="1" step="0.05" value="0.8"></label>
-      <label><input id="opt-cshair" type="checkbox"> 照準を大きくする <span class="blurb">画面の真ん中の狙いの印を大きく表示する</span></label>
+      <label class="v-settings"><input id="opt-cshair" type="checkbox"> 照準を大きくする <span class="blurb">画面の真ん中の狙いの印を大きく表示する</span></label>
       <label><input id="opt-lite" type="checkbox"> 軽量モード <span class="blurb">動作の軽さを優先（光の演出・ぼかし効果を省き、解像度を抑える）。カクつくときはオン、きれいな画面で遊ぶならオフ</span></label>
-      <details id="adv-panel"><summary>詳細設定（ふつうは変えなくてOK）</summary>
+      <details id="adv-panel" class="v-settings"><summary>詳細設定（ふつうは変えなくてOK）</summary>
+        <label><input id="opt-perf" type="checkbox"> 動作状況を表示 <span class="blurb">試合中に右上のグラフ（fps・通信の速さ）と画面下の移動速度を出す。カクつきを調べるとき用</span></label>
         <label>描画解像度 <input id="opt-scale" type="range" min="50" max="100" step="5"> <span id="opt-scale-v"></span></label>
         <span class="blurb set-help">軽量モードのときの画面の細かさ。下げるほど軽くなるが、少しぼやける</span>
         <label>相手の動きのなめらかさ <input id="opt-interp" type="range" min="1" max="4" step="1" value="2"><span id="opt-interp-v"></span></label>
         <span class="blurb set-help">相手の動きを何コマ分ためてから表示するか。大きいほど通信が不安定でもカクつきにくいが、相手の表示が少し遅れる（おすすめ: 2）</span>
       </details>
-      <details id="keys-panel"><summary>キー設定</summary>
+      <details id="keys-panel" class="v-settings"><summary>キー設定</summary>
         <table id="keys"></table>
         <div class="row"><button id="keys-reset">初期設定に戻す</button></div>
         <div id="keys-hint" class="blurb">変えたい操作をクリックして、キーかマウスボタンを押してください（Escで取り消し）</div>

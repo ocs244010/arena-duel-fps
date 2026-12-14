@@ -15,6 +15,8 @@ import { Renderer } from './render/renderer.js';
 import { SKIN_PALETTE } from './render/playermodel.js';
 import { openPaintEditor, loadPaint, renderPreview, loadGallery, saveToGallery, deleteFromGallery, usePaint, readPaintFile } from './skinpaint.js';
 import { AudioEngine } from './audio/audio.js';
+import { COURSE_LIST } from './race/track.js';
+import { RACE_KEYS } from './race/race.js';
 
 const $ = (id) => document.getElementById(id);
 const settings = load();
@@ -25,8 +27,8 @@ let renderer = null, cg = null, input = null, host = null, running = false, load
 window.__arena = { get cg() { return cg; }, get renderer() { return renderer; }, get audio() { return audio; }, get input() { return input; }, get host() { return host; }, hud, settings }; // for automated evidence capture
 
 // ---- menu ----
-const MODE_JA = { duel: 'デュエル', arena: 'アリーナ', ffa: '個人戦', team: 'チーム戦', royale: 'バトルロイヤル' };
-const MODE_BLURB = { duel: '5分間で倒した数を競う・同点ならサドンデスの延長戦', ffa: '2〜4人の全員が敵・5分間で倒した数がいちばん多い人の勝ち（ボット練習は4人）', team: 'チームA・Bに分かれて6分間・チームで倒した数の合計で勝負・味方は撃っても当たらない（ボット練習は2対2）', arena: 'ラウンド制・1キルで決着（90秒経ったら体力が多いほうの勝ち）・6ラウンド先取', royale: `全員が敵・最大${ROYALE.maxPlayers}人・復活なし・安全地帯が縮む・最後の1人が勝ち` };
+const MODE_JA = { duel: 'デュエル', arena: 'ラウンド制', ffa: '個人戦', team: 'チーム戦', royale: 'バトルロイヤル' };
+const MODE_BLURB = { duel: '1対1。同点なら延長戦', ffa: '全員が敵。5分間で倒した数が多い人の勝ち（練習はボット3人）', team: '2チームで6分間、倒した数の合計で勝負（練習は2対2）', arena: '1回倒したらそのラウンドの勝ち。6ラウンド先取', royale: `全員が敵・最大${ROYALE.maxPlayers}人・復活なし・安全地帯が縮む・最後の1人が勝ち` };
 $('name').value = settings.name; $('server').value = settings.server || defaultServer();
 $('sens').value = settings.sens; $('sens-v').textContent = settings.sens; $('fov').value = settings.fov; $('fov-v').textContent = settings.fov; $('vol').value = settings.vol; $('opt-cshair').checked = !!settings.bigCrosshair; $('opt-interp').value = settings.interp;
 $('sens').oninput = (e) => { settings.sens = +e.target.value; $('sens-v').textContent = settings.sens; if (input) input.sensitivity = settings.sens; save(); };
@@ -36,6 +38,8 @@ $('opt-scale').oninput = (e) => { settings.renderScale = +e.target.value; $('opt
 $('opt-lite').onchange = (e) => { settings.lite = e.target.checked; if (renderer) renderer.setLite(settings.lite); save(); };
 $('fov').oninput = (e) => { settings.fov = +e.target.value; $('fov-v').textContent = settings.fov; if (renderer) renderer.setFov(settings.fov); save(); };
 $('vol').oninput = (e) => { settings.vol = +e.target.value; audio.setVolume(settings.vol); save(); };
+$('opt-perf').checked = !!settings.perf; $('hud').classList.toggle('show-perf', !!settings.perf);
+$('opt-perf').onchange = (e) => { settings.perf = e.target.checked; $('hud').classList.toggle('show-perf', settings.perf); save(); };
 $('opt-cshair').onchange = (e) => { settings.bigCrosshair = e.target.checked; $('crosshair').classList.toggle('large', settings.bigCrosshair); save(); };
 // map / mode selectors (host side; the guest learns both from the WELCOME handshake), bot difficulty for practice
 for (const mp of MAPS) { const o = document.createElement('option'); o.value = mp.id; o.textContent = mp.title; $('map').appendChild(o); }
@@ -59,9 +63,9 @@ const interpLabel = () => { $('opt-interp-v').textContent = settings.interp + '�
 interpLabel();
 $('opt-interp').oninput = (e) => { settings.interp = +e.target.value; interpLabel(); if (cg) cg.interpSnaps = settings.interp; save(); };
 // physics rule (host side, like map / mode): vq3 or CPM air control; a dedicated server keeps its own rules
-const PHYSICS_BLURB = { apex: 'おすすめ：押した瞬間に動き、離すとピタッと止まる。ふだんは歩きで、SHIFTを押している間だけダッシュ。ジャンプ中にA/Dを押しながらマウスを回すと空中で曲がれる', vq3: '元の動き（Quake 3の標準）', cpm: '上級者向け：ジャンプ中に前キーを押すと空中で曲がれる、A/Dの空中移動が鋭い' };
+const PHYSICS_BLURB = { apex: '押すとすぐ動き、離すとピタッと止まる。SHIFTでダッシュ', vq3: '元の動き（Quake 3の標準）', cpm: '上級者向け。空中で鋭く曲がれる' };
 // weapon rule (rules.loadout): decided by whoever sets up the match - the room's host, or you when practising
-const LOADOUT_BLURB = { all: 'ハンドガン・AK・SR・ナイフを全部持ち、自由に持ち替えられる', ak: '全員AKとナイフだけ。中距離の撃ち合い', sr: '全員SRとナイフだけ。一発勝負の狙撃戦', handgun: '全員ハンドガンとナイフだけ。近〜中距離の撃ち合い', knife: '全員ナイフだけ。近づいて切る' };
+const LOADOUT_BLURB = { all: '4つの武器を全部持ち、1〜4キーで持ち替え', ak: '全員AKとナイフだけ。中距離の撃ち合い', sr: '全員SRとナイフだけ。一発勝負の狙撃戦', handgun: '全員ハンドガンとナイフだけ。近〜中距離の撃ち合い', knife: '全員ナイフだけ。近づいて切る' };
 if (!LOADOUT_BLURB[settings.loadout]) settings.loadout = 'all';
 $('loadout').value = settings.loadout; $('loadout-blurb').textContent = LOADOUT_BLURB[settings.loadout];
 $('loadout').onchange = (e) => { settings.loadout = e.target.value; $('loadout-blurb').textContent = LOADOUT_BLURB[settings.loadout]; save(); pushRules(); };
@@ -83,21 +87,166 @@ $('skin').onchange = (e) => { settings.skin = e.target.value; save(); refreshIde
 $('btn-wardrobe').onclick = () => { $('wardrobe').classList.remove('hidden'); galList(); };
 $('skin-preview').onclick = () => $('btn-wardrobe').click();
 $('wr-close').onclick = () => { $('wardrobe').classList.add('hidden'); };
-$('name').addEventListener('input', () => { $('cc-name').textContent = ($('name').value || '').trim() || 'プレイヤー'; });
+// the name lives under the character on the home screen: saved as it is typed, Enter / Esc just leave the field
+$('name').addEventListener('input', () => { settings.name = ($('name').value || '').trim() || 'プレイヤー'; save(); });
+$('name').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); $('name').blur(); } });
+$('name').addEventListener('blur', () => { if (!($('name').value || '').trim()) $('name').value = 'プレイヤー'; });
 // ---- home screen: ひとりで / みんなと / 設定 open their own screens; 戻る comes back ----
 let viewBeforeMatchMenu = null;
-const VIEW_TITLE = { solo: 'ひとりで', multi: 'みんなと', settings: '設定' };
-function setView(v) { $('menu').dataset.view = v; $('menu').querySelector('.view-title').textContent = VIEW_TITLE[v] || ''; const pn = $('menu').querySelector('.panel'); if (pn) pn.scrollTop = 0; }
+const VIEW_TITLE = { fps: 'FPS', race: 'レース', solo: 'FPS ・ ひとりで', multi: 'FPS ・ みんなと', settings: 'FPS ・ 設定', 'race-solo': 'レース ・ ひとりで', 'race-multi': 'レース ・ みんなと', 'race-settings': 'レース ・ 設定' };
+// where 戻る goes from each screen: ホーム -> FPS / レース -> their screens
+const VIEW_PARENT = { fps: 'home', race: 'home', solo: 'fps', multi: 'fps', settings: 'fps', 'race-solo': 'race', 'race-multi': 'race', 'race-settings': 'race' };
+// each menu part carries v-<screen> classes for the screens it shows on
+function applyViewClasses(v) { for (const el of $('menu').querySelectorAll('[class*="v-"]')) { const vs = [...el.classList].filter((c) => c.startsWith('v-')); if (vs.length) el.classList.toggle('vhide', !vs.includes('v-' + v)); } }
+function setView(v) { $('menu').dataset.view = v; applyViewClasses(v); if (typeof rrViewChanged === 'function') rrViewChanged(v); $('menu').querySelector('.view-title').textContent = VIEW_TITLE[v] || ''; const pn = $('menu').querySelector('.panel'); if (pn) pn.scrollTop = 0; }
 setView('home');
 for (const b of document.querySelectorAll('#menu [data-go]')) b.onclick = () => setView(b.dataset.go);
-$('menu').querySelector('.view-back').onclick = () => setView('home');
+$('menu').querySelector('.view-back').onclick = () => setView(VIEW_PARENT[$('menu').dataset.view] || 'home');
+// ---- kart race (レース): its own screen and game (client/race/); your character and drawing drive the kart ----
+for (const c of COURSE_LIST) { const o = document.createElement('option'); o.value = c.id; o.textContent = c.title; $('race-course').appendChild(o); }
+if (!COURSE_LIST.some((c) => c.id === settings.raceCourse)) settings.raceCourse = COURSE_LIST[0].id;
+$('race-course').value = settings.raceCourse; $('race-skill').value = settings.raceSkill || 'normal';
+const raceBlurb = () => { $('race-course-blurb').textContent = (COURSE_LIST.find((c) => c.id === settings.raceCourse) || {}).blurb || ''; };
+raceBlurb();
+$('race-course').onchange = (e) => { settings.raceCourse = e.target.value; raceBlurb(); save(); };
+$('race-skill').onchange = (e) => { settings.raceSkill = e.target.value; save(); };
+for (const [what, key] of RACE_KEYS) { const tr = document.createElement('tr'); const a2 = document.createElement('td'); a2.textContent = key; const b2 = document.createElement('td'); b2.textContent = what; tr.append(a2, b2); $('race-keys').appendChild(tr); }
+let raceGame = null;
+$('btn-race').onclick = async () => {
+  if (raceGame) return;
+  $('btn-race').disabled = true; $('btn-race').textContent = '読み込み中…';
+  try {
+    const { startRace } = await import('./race/race.js');
+    if (document.activeElement) document.activeElement.blur();
+    $('menu').classList.add('hidden');
+    raceGame = startRace({ course: settings.raceCourse, skill: settings.raceSkill || 'normal', name: settings.name, color: settings.color, skin: settings.skin, vol: settings.vol, lite: settings.lite !== false,
+      onExit: () => { raceGame = null; $('menu').classList.remove('hidden'); setView('race-solo'); } });
+  } catch (err) { console.error(err); status('レースを始められませんでした: ' + (err && err.message || err)); $('menu').classList.remove('hidden'); raceGame = null; }
+  $('btn-race').disabled = false; $('btn-race').textContent = 'レースを始める';
+};
+
+// ---- kart race with friends (レース ・ みんなと): one browser hosts the room, up to 8 people, CPUs fill the grid ----
+var rr = null;   // { role: 'host' | 'guest', room, code, members: [{ name, color }], pendingPaints }
+const rrStatus = (t) => { $('rr-status').textContent = t; };
+function rrViewChanged(v) {
+  $('race-opts-note').textContent = v === 'race-multi' ? '3周で競争。人数が足りない分はCPUが走ります。あなたのキャラがカートに乗ります' : 'CPU 7台と3周で競争。あなたのキャラがカートに乗ります';
+  $('race-opts').classList.toggle('gone', v === 'race-multi' && !(rr && rr.role === 'host'));
+}
+function rrRender() {
+  const inRoom = !!rr;
+  $('rr-entry').classList.toggle('hidden', inRoom);
+  $('rr-box').classList.toggle('hidden', !(rr && rr.role === 'host'));
+  if (rr && rr.code) $('rr-code').textContent = rr.code;
+  $('rr-actions').classList.toggle('hidden', !inRoom);
+  $('rr-start').classList.toggle('gone', !(rr && rr.role === 'host'));
+  const ul = $('rr-members'); ul.textContent = '';
+  for (const m of (rr && rr.members) || []) { const li = document.createElement('li'); const i = document.createElement('i'); i.style.background = '#' + ((PLAYER_COLORS[m.color] || PLAYER_COLORS[5]).hex).toString(16).padStart(6, '0'); li.append(i, document.createTextNode(m.name)); ul.appendChild(li); }
+  rrViewChanged($('menu').dataset.view);
+}
+const rrMe = () => ({ name: settings.name, color: settings.color, paint: loadPaint(settings.skin || 'plain') });
+function rrPushLobby() {
+  if (!rr || rr.role !== 'host') return;
+  rr.members = [{ name: settings.name, color: settings.color }, ...[...rr.room.guests.values()].map((g) => ({ name: g.name, color: g.color }))];
+  rr.room.broadcast({ t: 'lobby', members: rr.members });
+  rrRender();
+  rrStatus(rr.members.length > 1 ? `${rr.members.length}人います。そろったら「レースを始める」を押してください` : 'ルームコード（またはリンク）を友達に送ってください');
+}
+function rrReset(msg) {
+  if (raceGame && raceGame.net) { const g = raceGame; raceGame = null; g.stop(true); }
+  if (rr) { try { rr.room.close(); } catch {} }
+  rr = null; rrRender(); if (msg !== undefined) rrStatus(msg);
+  $('menu').classList.remove('hidden');
+}
+const rrJoinError = (e, code) => { const t = e && e.type; return t === 'peer-unavailable' ? '部屋 ' + code + ' が見つかりません（コードが正しいか、部屋を作った人がページを開いたままか確認してください）' : t === 'timeout' ? '部屋は見つかりましたが、30秒以内につながりませんでした。もう一度試してください' : t === 'network' || t === 'server-error' || t === 'socket-error' ? '接続仲介サーバーにつながりません（' + t + '）' : '接続できませんでした（' + (t || (e && e.message)) + '）'; };
+$('rr-host').onclick = async () => {
+  if (rr) return;
+  const { RaceHostRoom } = await import('./race/racenet.js');
+  if (!RaceHostRoom.available()) { rrStatus('接続用のライブラリが読み込まれていません'); return; }
+  $('rr-host').disabled = true; rrStatus('部屋を登録中...');
+  const room = new RaceHostRoom();
+  try { await room.open(); }
+  catch (e) { $('rr-host').disabled = false; rrStatus('接続仲介サービスにつながりません（' + (e && e.type || e.message) + '）'); return; }
+  $('rr-host').disabled = false;
+  rr = { role: 'host', room, code: room.code, members: [] };
+  room.onjoin = (g) => { rrPushLobby(); if (raceGame && raceGame.net) room.sendTo(g.id, { t: 'busy' }); };
+  room.onleave = (id) => { if (raceGame && raceGame.net) raceGame.dropGuest(id); rrPushLobby(); };
+  room.onmsg = (id, m) => { if (raceGame && raceGame.net) raceGame.onNet(m, id); };
+  rrPushLobby();
+};
+async function rrJoin(codeIn) {
+  if (rr) return;
+  const { RaceGuestRoom, normalizeRoomCode } = await import('./race/racenet.js');
+  if (typeof Peer === 'undefined') { rrStatus('接続用のライブラリが読み込まれていません'); return; }
+  const code = normalizeRoomCode(codeIn);
+  if (code.length < 4) { rrStatus('部屋を作った人から受け取ったコードを入力してください'); return; }
+  $('rr-join').disabled = true;
+  const room = new RaceGuestRoom();
+  try { await room.join(code, rrMe(), rrStatus); }
+  catch (e) { $('rr-join').disabled = false; rrStatus(rrJoinError(e, code)); return; }
+  $('rr-join').disabled = false;
+  rr = { role: 'guest', room, code, members: [], pendingPaints: [] };
+  rrRender(); rrStatus('部屋に入りました。部屋を作った人がレースを始めるのを待っています');
+  room.onclose = () => rrReset('部屋との接続が切れました');
+  room.onmsg = (m) => {
+    if (!rr) return;
+    if (m.t === 'lobby') { rr.members = m.members || []; rrRender(); }
+    else if (m.t === 'full') rrReset('部屋がいっぱいです（最大8人）');
+    else if (m.t === 'busy') rrStatus('今レース中です。次のレースから参加できます');
+    else if (m.t === 'start') { rr.pendingPaints = []; rrLaunch({ role: 'guest', ...m }); }
+    else if (m.t === 'paint') { if (raceGame && raceGame.net) raceGame.onNet(m); else rr.pendingPaints.push(m); }
+    else if (m.t === 'abort') { if (raceGame && raceGame.net) { const g = raceGame; raceGame = null; g.stop(true); } $('menu').classList.remove('hidden'); setView('race-multi'); rrStatus('部屋を作った人がレースをやめました。次のレースを待っています'); }
+    else if (raceGame && raceGame.net) raceGame.onNet(m);
+  };
+}
+$('rr-join').onclick = () => rrJoin($('rr-code-in').value);
+$('rr-copy').onclick = () => copyText(rr ? rr.code : '', $('rr-copy'));
+$('rr-copy-link').onclick = () => copyText(location.origin + location.pathname + '?race=' + (rr ? rr.code : ''), $('rr-copy-link'));
+$('rr-leave').onclick = () => rrReset('');
+$('rr-start').onclick = () => rrHostStart();
+async function rrHostStart() {
+  if (!rr || rr.role !== 'host') return;
+  const { makeGrid } = await import('./race/racenet.js');
+  const guests = [...rr.room.guests.values()];
+  const people = [{ name: settings.name, color: settings.color }, ...guests.map((g) => ({ name: g.name, color: g.color }))];
+  const used = new Set(people.map((p) => (PLAYER_COLORS[p.color] || PLAYER_COLORS[5]).hex));
+  const cpuColors = PLAYER_COLORS.map((c) => c.hex).filter((h) => !used.has(h));
+  const { racers, slots } = makeGrid(people, cpuColors.length ? cpuColors : PLAYER_COLORS.map((c) => c.hex));
+  // people carry a colour index, CPUs a colour value: give every racer a colour value
+  racers.forEach((r) => { if (r.human) r.color = (PLAYER_COLORS[r.color] || PLAYER_COLORS[5]).hex; });
+  const seed = (Math.random() * 1e9) | 0, course = settings.raceCourse, skill = settings.raceSkill || 'normal';
+  const guestSlots = new Map(guests.map((g, i) => [g.id, slots[i + 1]]));
+  for (const g of guests) rr.room.sendTo(g.id, { t: 'start', course, skill, seed, racers, slot: guestSlots.get(g.id) });
+  // drawings: each person's goes to everyone else
+  const myPaint = loadPaint(settings.skin || 'plain');
+  const paints = [{ slot: slots[0], paint: myPaint }, ...guests.map((g, i) => ({ slot: slots[i + 1], paint: g.paint }))].filter((p) => p.paint);
+  for (const p of paints) for (const g of guests) if (guestSlots.get(g.id) !== p.slot) rr.room.sendTo(g.id, { t: 'paint', slot: p.slot, paint: p.paint });
+  rrLaunch({ role: 'host', course, skill, seed, racers, slot: slots[0], guestSlots });
+}
+async function rrLaunch(net) {
+  try {
+    const { startRace } = await import('./race/race.js');
+    if (raceGame) { const g = raceGame; raceGame = null; g.stop(true); }
+    if (!rr) return;
+    if (document.activeElement) document.activeElement.blur();
+    $('menu').classList.add('hidden');
+    const room = rr.room;
+    const n = {
+      ...net, paints: net.role === 'guest' ? rr.pendingPaints.splice(0) : [],
+      send: (o) => room.send(o), sendTo: (id, o) => room.sendTo(id, o),
+      retry: () => rrHostStart(),
+      // leaving the race: the host ends it for everyone, a guest's kart goes on as a CPU
+      quit: () => { if (net.role === 'host') room.broadcast({ t: 'abort' }); else room.send({ t: 'leave' }); },
+    };
+    raceGame = startRace({ course: net.course, skill: net.skill, name: settings.name, color: settings.color, skin: settings.skin, vol: settings.vol, lite: settings.lite !== false, net: n,
+      onExit: () => { raceGame = null; $('menu').classList.remove('hidden'); setView('race-multi'); if (rr && rr.role === 'guest') rrStatus('部屋を作った人が次のレースを始めるのを待っています'); else if (rr) rrPushLobby(); } });
+  } catch (err) { console.error(err); rrStatus('レースを始められませんでした: ' + (err && err.message || err)); $('menu').classList.remove('hidden'); raceGame = null; }
+}
 function refreshIdentity() {
   $('skin').value = settings.skin; $('skin-blurb').textContent = SKIN_BLURB[settings.skin] || '';
   [...$('colors').children].forEach((d, i) => d.classList.toggle('on', i === settings.color));
   $('color-name').textContent = COLOR_JA[PLAYER_COLORS[settings.color].name] || PLAYER_COLORS[settings.color].name;
   drawSkinPreview($('wr-preview'), settings.skin, PLAYER_COLORS[settings.color].hex);
   renderPreview($('wr-preview'), settings.skin, PLAYER_COLORS[settings.color].hex);
-  $('cc-name').textContent = ($('name').value || '').trim() || 'プレイヤー';
   renderPreview($('skin-preview'), settings.skin, PLAYER_COLORS[settings.color].hex); // the 3D model with your drawing (the flat figure stays if WebGL fails)
   $('paint-note').textContent = loadPaint(settings.skin) ? '描いた絵があります' : '';
 }
@@ -331,11 +480,14 @@ servedByGameServer.then((info) => {
   let embedded = true; try { embedded = window.self !== window.top; } catch { embedded = true; }
   if (embedded) {
     const why = 'このページでは使えません（友達との対戦は、GitHub Pagesで公開したページで遊べます）';
-    for (const id of ['btn-connect', 'btn-host', 'btn-join', 'btn-host-manual', 'btn-join-manual']) { $(id).disabled = true; $(id).title = why; }
+    for (const id of ['btn-connect', 'btn-host', 'btn-join', 'btn-host-manual', 'btn-join-manual', 'rr-host', 'rr-join']) { $(id).disabled = true; $(id).title = why; }
+    rrStatus('このページでは使えません。友達とのレースは、GitHub Pagesで公開したページで遊べます。');
     status('このページではボットとの練習だけ遊べます。友達との対戦は、GitHub Pagesで公開したページで遊べます。');
   }
 });
 // Invite links: ?join=<invite code> pre-fills the code and starts the guest flow automatically.
+const raceParam = params.get('race');
+if (raceParam) { setView('race-multi'); $('rr-code-in').value = raceParam; setTimeout(() => rrJoin(raceParam), 100); }
 const roomParam = params.get('room');
 if (roomParam) { $('p2p-panel').open = true; $('room').value = normalizeRoomCode(roomParam); setTimeout(() => start({ kind: 'join-room', room: roomParam }), 100); }
 const joinCode = params.get('join');
@@ -742,7 +894,7 @@ function overviewView() {
   const b = cg.map.bounds, cam = renderer.camera;
   const cx = (b.mins[0] + b.maxs[0]) / 2, cy = (b.mins[1] + b.maxs[1]) / 2, sx = b.maxs[0] - b.mins[0], sy = b.maxs[1] - b.mins[1];
   const t = Math.tan((cam.fov * Math.PI / 180) / 2), h = Math.max(sy / 2 / t, sx / 2 / (t * cam.aspect)) * 1.04;
-  renderer.overviewClip = b.maxs[2] - 40;
+  renderer.overviewClip = cg.map.overviewClip ?? b.maxs[2] - 40;  // stacked maps (メカデッキ) cut lower, just above their top floor
   renderer.freeCamera = { origin: [cx, cy, b.mins[2] + h], angles: [89.9, 90] };
   hud.spectating('神視点', 0, 'god');
   return { origin: [cx, cy, b.mins[2] + h], viewHeight: 0, angles: [89.9, 90, 0], velocity: [0, 0, 0], ducked: false, ground: false, dead: false, player: cg.game.players.values().next().value || null, god: true };
@@ -795,6 +947,6 @@ function spectatorView() {
   return { origin: [...r.origin], viewHeight: r.snap.vh || 26, angles: [r.angles[0], r.angles[1], 0], velocity: r.snap.v || [0, 0, 0], ducked: false, ground: !!r.snap.g, dead: false, player: cg.game.players.get(r.id) };
 }
 
-function DEFAULT_SETTINGS() { return { name: 'プレイヤー', server: '', sens: 5, fov: 100, vol: 0.8, interp: 2, bigCrosshair: false, lite: true, renderScale: 100, map: 'arena_duel', mode: 'duel', loadout: 'all', botSkill: 'normal', physics: 'apex', skin: 'plain', color: 5, keys: {} }; }
+function DEFAULT_SETTINGS() { return { name: 'プレイヤー', server: '', sens: 5, fov: 100, vol: 0.8, interp: 2, bigCrosshair: false, perf: false, lite: true, renderScale: 100, map: 'arena_duel', mode: 'duel', raceCourse: 'seaside', raceSkill: 'normal', loadout: 'all', botSkill: 'normal', physics: 'apex', skin: 'plain', color: 5, keys: {} }; }
 function load() { try { return { ...DEFAULT_SETTINGS(), ...JSON.parse(localStorage.getItem('arena-settings') || '{}') }; } catch { return DEFAULT_SETTINGS(); } }
 function save() { try { localStorage.setItem('arena-settings', JSON.stringify(settings)); } catch {} }

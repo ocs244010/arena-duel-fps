@@ -11,7 +11,7 @@ import { buildNavGraph, findPath } from '../shared/bot.js';
 import { traceBox, pointContents } from '../shared/trace.js';
 import { PM, ITEMS } from '../shared/constants.js';
 
-const map = await loadMap('lava_spire');
+const map = await loadMap('lava_spire', { items: true });
 const game = new Game(map, { mode: 'duel', seed: 1 });
 const world = game.world;
 const nav = buildNavGraph(game);

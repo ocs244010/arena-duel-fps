@@ -222,7 +222,7 @@ export function build(m) {
   );
 
   // ---------------- items ----------------
-  const I = (type, x, y, floorZ) => m.item(type, [x, y, floorZ + 20], { floorZ });
+  const I = (type, x, y, floorZ) => { if (m.withItems) m.item(type, [x, y, floorZ + 20], { floorZ }); };  // no pickups in play (see loadMap)
   I('armorRed', 0, 0, L3);                // spire top
   I('mega', -1016, 212, L1 + 16);         // tower mezzanine, north strip, on its plinth (the red bar on the wall marks it)
   I('weaponRail', -400, 480, L2);         // deck, west end

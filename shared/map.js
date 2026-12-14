@@ -69,9 +69,12 @@ export class MapBuilder {
   }
 }
 
-export async function loadMap(name) {
+// opts.items: also place the map's pickups. The game runs a fixed loadout with no pickups, so maps that were built
+// with items (Lava Spire, Tight Deck) keep them only as landmarks for their layout tests.
+export async function loadMap(name, opts = {}) {
   const mod = await import(`../maps/${name}.js`);
   const m = new MapBuilder(name);
+  m.withItems = !!opts.items;
   mod.build(m);
   return m.finish();
 }

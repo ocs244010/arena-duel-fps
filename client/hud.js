@@ -5,7 +5,7 @@ import { WEAPON_DEFS, WEAPON_ORDER, WEAPONS, ITEMS, EV, ROYALE, playerColorHex }
 import { MAPS } from '../maps/index.js';
 
 const $ = (id) => document.getElementById(id);
-const MODE_TITLE = { duel: 'デュエル', arena: 'アリーナ', ffa: '個人戦', team: 'チーム戦', royale: 'バトルロイヤル' };
+const MODE_TITLE = { duel: 'デュエル', arena: 'ラウンド制', ffa: '個人戦', team: 'チーム戦', royale: 'バトルロイヤル' };
 export const TEAM_NAME = { 1: 'チームA', 2: 'チームB' };
 const TEAM_COLOR = { 1: '#ff7a5c', 2: '#4ab3ff' };
 // the match result line for this viewer: チーム戦 is won by a team, the other modes by a player
