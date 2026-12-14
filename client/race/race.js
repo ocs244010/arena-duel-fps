@@ -11,6 +11,7 @@ import { loadPaint, loadGallery } from '../skinpaint.js';
 import { PLAYER_COLORS } from '../../shared/constants.js';
 import { buildTrack, COURSES } from './track.js';
 import { createRace, stepRace, ITEM_JA, raceTimeText } from './sim.js';
+import { hostSnapshot, forGuest, applySnapshot, guestUpdate, applyGuestUpdate } from './racenet.js';
 import { buildCourse, makeSky, SUN_DIR, canvasTex } from './scenery.js';
 import { makeKart, makeObjMesh, makeCoinMesh, makeItemBoxMesh, Particles } from './kart.js';
 
@@ -54,6 +55,8 @@ const ICON_ORDER = ['dash', 'banana', 'green', 'red', 'star', 'coin', 'blue', 'd
 export function startRace(opts) {
   const T = buildTrack(COURSES[opts.course] || COURSES.seaside);
   const lite = !!opts.lite;
+  // opts.net (with friends): { role: 'host' | 'guest', slot, racers, seed, guestSlots (host: guest id -> slot), paints, send, sendTo, retry(), quit() }
+  const net = opts.net || null;
   const root = document.createElement('div'); root.id = 'race-root';
   root.innerHTML = `
     <canvas id="race-gl"></canvas>
@@ -120,15 +123,16 @@ export function startRace(opts) {
   const myColor = (PLAYER_COLORS[opts.color] || PLAYER_COLORS[5]).hex;
   const cpuColors = PLAYER_COLORS.map((c) => c.hex).filter((h) => h !== myColor);
   const racers = [];
-  const playerSlot = 5; // start 6th of 8
+  const playerSlot = net ? net.slot : 5; // solo: start 6th of 8
   let ci = 0;
-  for (let i = 0; i < 8; i++) {
+  if (net) net.racers.forEach((r, i) => racers.push({ name: i === playerSlot ? (opts.name || 'あなた') : r.name, color: r.color, player: i === playerSlot, human: !!r.human }));
+  else for (let i = 0; i < 8; i++) {
     if (i === playerSlot) racers.push({ name: opts.name || 'あなた', color: myColor, player: true });
     else { racers.push({ name: 'CPU', color: cpuColors[ci % cpuColors.length] }); ci++; }
   }
   const solidPaint = (hex) => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.fillStyle = hexCss(hex); g.fillRect(0, 0, 64, 64); return { tex: paintTexture(c) }; };
   let gi = 0;
-  const paints = racers.map((r) => r.player ? loadPaint(opts.skin || 'plain') : (gi < gallery.length ? gallery[gi++] : solidPaint(r.color)));
+  const paints = racers.map((r) => r.player ? loadPaint(opts.skin || 'plain') : net ? (r.human ? null : solidPaint(r.color)) : (gi < gallery.length ? gallery[gi++] : solidPaint(r.color)));
   const newBox = makeItemBoxMesh();
   const nameTag = (text) => { const t = canvasTex(256, 64, (g, w, h) => { g.font = 'bold 36px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,0.75)'; g.strokeText(text, w / 2, h / 2); g.fillStyle = '#fff'; g.fillText(text, w / 2, h / 2); }, false); const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false, transparent: true, sizeAttenuation: false })); s.scale.set(0.11, 0.0275, 1); return s; };   // same size on screen however near the kart is
 
@@ -138,7 +142,8 @@ export function startRace(opts) {
     for (const m of objMeshes.values()) scene.remove(m); objMeshes.clear();
     for (const b of boxMeshes) scene.remove(b); boxMeshes = [];
     for (const c of coinMeshes) scene.remove(c); coinMeshes = [];
-    st = createRace(T, racers, { skill: opts.skill, seed: (Math.random() * 1e9) | 0 });
+    st = createRace(T, racers, { skill: opts.skill, seed: net ? net.seed : (Math.random() * 1e9) | 0 });
+    if (net) st.karts.forEach((k, i) => { if (net.role === 'guest') { st.guest = true; if (i !== playerSlot) k.puppet = true; } else if ([...net.guestSlots.values()].includes(i)) k.remote = true; });
     views = st.karts.map((k, i) => { const v = makeKart(scene, k.color, paints[i], i); if (!k.player) { v.tag = nameTag(k.name); scene.add(v.tag); } return v; });
     for (const b of st.boxes) { const m = newBox(); m.position.set(b.x, b.y, b.z + 36); scene.add(m); boxMeshes.push(m); }
     for (const c of st.coins) { const m = makeCoinMesh(); m.position.set(c.x, c.y, c.z + 22); scene.add(m); coinMeshes.push(m); }
@@ -147,6 +152,47 @@ export function startRace(opts) {
     $('.rc-results').classList.add('hidden'); $('.rc-pause').classList.add('hidden'); paused = false;
     $('.rc-help').classList.remove('gone'); root.classList.add('intro');
     acc = 0;
+    if (net) {
+      for (const m of net.paints || []) setPaint(m.slot, m.paint);
+      netGo = false; netAcc = 0; netEv = []; ready.clear(); waitT = 0;
+      if (net.role === 'guest') net.send({ t: 'ready' });
+      for (const b of root.querySelectorAll('[data-a="retry"]')) b.classList.toggle('gone', net.role === 'guest' || !!b.closest('.rc-pause'));
+      $('.rc-intro span').textContent = '';
+    }
+  }
+  // ---- with friends ----
+  let netGo = false, netAcc = 0, netEv = [], waitT = 0; const ready = new Set(), netItems = { p: 0, r: 0, h: 0, d: 1 };
+  function setPaint(slot, paint) { const v = views[slot]; if (!v || !paint || !paint.d) return; try { v.drv.setPaint(paint); } catch {} }
+  function go() { netGo = true; introT = INTRO; acc = 0; }
+  // host: start when every friend has the course loaded (or after 15 s)
+  function hostWait(dt) {
+    waitT += dt;
+    const all = [...net.guestSlots.keys()].every((id) => ready.has(id));
+    if (all || waitT > 15) { for (const id of net.guestSlots.keys()) net.sendTo(id, { t: 'go' }); go(); }
+  }
+  function onNet(m, gid) {
+    if (!net || !st) return;
+    if (net.role === 'host') {
+      const slot = net.guestSlots.get(gid);
+      if (m.t === 'ready') ready.add(gid);
+      else if (m.t === 'in' && slot !== undefined && netGo) applyGuestUpdate(st, slot, m);
+      else if (m.t === 'leave') dropGuest(gid);
+    } else {
+      if (m.t === 'go') go();
+      else if (m.t === 'snap' && netGo) applySnapshot(st, m, playerSlot);
+      else if (m.t === 'paint') setPaint(m.slot, m.paint);
+    }
+  }
+  // a friend left: their kart goes on as a CPU
+  function dropGuest(gid) {
+    const slot = net && net.guestSlots.get(gid); if (slot === undefined) return;
+    net.guestSlots.delete(gid);
+    const k = st.karts[slot]; k.remote = false; k.net = null; k.netIn = null; k.fxq = null;
+  }
+  function netSend(dt) {
+    netAcc += dt; if (netAcc < 1 / 30) return; netAcc = 0;
+    if (net.role === 'host') { const snap = hostSnapshot(st, netEv); netEv = []; for (const [id, slot] of net.guestSlots) net.sendTo(id, forGuest(snap, st, slot)); }
+    else { net.send(guestUpdate(st, playerSlot, netItems)); netItems.p = 0; netItems.r = 0; }
   }
 
   // ---- input ----
@@ -154,7 +200,7 @@ export function startRace(opts) {
   const DRIVE_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space']);
   const onKey = (e) => {
     if (e.type === 'keydown') {
-      if (introT < INTRO && !e.repeat) { introT = INTRO; }
+      if (!net && introT < INTRO && !e.repeat) { introT = INTRO; }
       if (e.code === 'Escape') { e.preventDefault(); if (!resultsShown) togglePause(); return; }
       if (DRIVE_CODES.has(e.code)) e.preventDefault();
       if (e.repeat) return;
@@ -166,7 +212,7 @@ export function startRace(opts) {
   const onMouse = (e) => {
     if (e.button !== 0 && e.button !== 2) return;
     if (e.type === 'mousedown') {
-      if (introT < INTRO) { introT = INTRO; return; }
+      if (introT < INTRO) { if (!net) introT = INTRO; return; }
       if (paused || resultsShown) return;
       const dir = e.button === 2 ? -1 : 1;
       // already holding with the other button: throw now, the way of the button just pressed
@@ -270,13 +316,13 @@ export function startRace(opts) {
   function togglePause(force) {
     paused = force !== undefined ? force : !paused;
     $('.rc-pause').classList.toggle('hidden', !paused);
-    if (ac) { if (paused) ac.suspend(); else ac.resume(); }
+    if (ac && !net) { if (paused) ac.suspend(); else ac.resume(); }
   }
   root.addEventListener('click', (e) => {
     const a = e.target && e.target.dataset && e.target.dataset.a; if (!a) return;
     if (a === 'resume') togglePause(false);
-    else if (a === 'retry') { setup(); if (ac) ac.resume(); }
-    else if (a === 'quit') stop();
+    else if (a === 'retry') { if (net) { if (net.role === 'host') net.retry(); return; } setup(); if (ac) ac.resume(); }
+    else if (a === 'quit') { if (net) net.quit(); stop(); }
   });
 
   // ---- events -> sounds / messages / particles ----
@@ -319,14 +365,21 @@ export function startRace(opts) {
     if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) { renderer.setSize(w, h, false); if (composer) composer.setSize(w, h); }
     camera.aspect = w / Math.max(1, h);
     let dt = Math.min(0.1, (now - last) / 1000); last = now;
-    if (paused) dt = 0;
+    if (paused && !net) dt = 0;   // with friends the race goes on behind the pause menu
     clock += dt;
+    if (net && !netGo) { introT = Math.min(introT, INTRO - 0.001); if (net.role === 'host') hostWait(dt); }   // the course fly-by until everyone is ready
     const intro = introT < INTRO;
     if (intro) introT += dt;
     root.classList.toggle('intro', intro);
-    if (!paused && !intro) {
+    if ((!paused || net) && !intro) {
       acc += dt;
-      while (acc >= DT) { stepRace(st, DT, window.__raceAuto ? null : readInput()); acc -= DT; }  // __raceAuto: a CPU drives you (tests)
+      while (acc >= DT) {
+        const inp = window.__raceAuto ? null : readInput();   // __raceAuto: a CPU drives you (tests)
+        if (net && inp) { if (inp.itemPress) netItems.p = 1; if (inp.itemRelease) netItems.r = 1; netItems.h = inp.itemHeld ? 1 : 0; netItems.d = inp.itemDir || 1; }
+        stepRace(st, DT, inp); acc -= DT;
+      }
+      if (net && net.role === 'host') for (const e of st.events) netEv.push(e);
+      if (net) netSend(dt);
       onEvents();
     }
     course.update(clock); sky.material.uniforms.time.value = clock; { const ps = st.karts[playerSlot].s; course.followSnow(camera.position, clock, !intro && T.tunnels.some(([a, b]) => ps > a - 150 && ps < b)); }
@@ -428,7 +481,7 @@ export function startRace(opts) {
     if (!intro) drawHud(now);
     if (composer) composer.render(); else renderer.render(scene, camera);
   }
-  function stop() {
+  function stop(noExit) {
     if (stopped) return; stopped = true;
     cancelAnimationFrame(raf);
     window.removeEventListener('keydown', onKey); window.removeEventListener('keyup', onKey); window.removeEventListener('blur', onBlur); window.removeEventListener('mouseup', onMouse);
@@ -437,10 +490,10 @@ export function startRace(opts) {
     if (composer) composer.dispose();
     renderer.dispose(); try { renderer.forceContextLoss(); } catch {}
     root.remove();
-    if (opts.onExit) opts.onExit();
+    if (opts.onExit && !noExit) opts.onExit();
   }
   setup();
   raf = requestAnimationFrame(frame);
   window.__race = { get st() { return st; }, skipIntro() { introT = INTRO; } };
-  return { stop, get state() { return st; }, camera, scene };
+  return { stop, get state() { return st; }, camera, scene, net: !!net, onNet, dropGuest: (id) => dropGuest(id) };
 }

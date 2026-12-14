@@ -141,7 +141,7 @@
     </div>
     <div class="home-btns v-race">
       <button class="mc-btn" data-go="race-solo">ひとりで</button>
-      <button class="mc-btn" disabled title="準備中">みんなと<small>準備中</small></button>
+      <button class="mc-btn" data-go="race-multi">みんなと</button>
       <button class="mc-btn" data-go="race-settings">設定</button>
     </div>
     <button id="btn-resume" class="primary">試合に戻る（Esc）</button>
@@ -172,13 +172,24 @@
       <label>ボットの強さ <select id="bot-skill"><option value="easy">かんたん</option><option value="normal">ふつう</option><option value="hard">むずかしい</option><option value="pro">プロ</option></select><span class="blurb">反応の速さと狙いの正確さが変わる</span></label>
       <button id="btn-practice" class="primary big">ボットと練習を始める</button>
     </div>
-    <div class="menu-sec v-race-solo">
-      <div class="sec-h">レースのルール <span class="sec-note">CPU 7台と3周で競争。あなたのキャラがカートに乗ります</span></div>
+    <div class="menu-sec v-race-multi" id="rr-panel">
+      <div class="sec-h">友達とレース</div>
+      <p class="sec-help">どちらか1人が「部屋を作る」を押し、出てきたコードを友達に送ります。友達はコードを入れて「参加」を押します。最大8人で、足りない分はCPUが走ります</p>
+      <div class="row" id="rr-entry"><button id="rr-host" class="primary">部屋を作る</button><input id="rr-code-in" placeholder="コードを入力" maxlength="12" autocapitalize="characters" spellcheck="false"><button id="rr-join">参加</button></div>
+      <div id="rr-box" class="hidden">ルームコード <b id="rr-code"></b> <button id="rr-copy">コードをコピー</button><button id="rr-copy-link">リンクをコピー</button></div>
+      <div id="rr-status"></div>
+      <ul id="rr-members"></ul>
+    </div>
+    <div class="menu-sec v-race-solo v-race-multi" id="race-opts">
+      <div class="sec-h">レースのルール <span class="sec-note" id="race-opts-note">CPU 7台と3周で競争。あなたのキャラがカートに乗ります</span></div>
       <label>コース <select id="race-course"></select><span id="race-course-blurb" class="blurb"></span></label>
       <label>CPUの強さ <select id="race-skill"><option value="easy">かんたん</option><option value="normal">ふつう</option><option value="hard">むずかしい</option></select><span class="blurb">CPUの速さが変わる</span></label>
     </div>
     <div class="menu-sec v-race-solo solo-start">
       <button id="btn-race" class="primary big">レースを始める</button>
+    </div>
+    <div class="menu-sec v-race-multi solo-start hidden" id="rr-actions">
+      <button id="rr-start" class="primary big">レースを始める</button><button id="rr-leave">部屋を出る</button>
     </div>
     <div class="menu-sec v-race-settings">
       <div class="sec-h">レースの操作</div>

@@ -58,6 +58,10 @@ export function stepRace(st, dt, input = {}) {
   // countdown beeps (3, 2, 1, GO)
   for (const c of [-3, -2, -1, 0]) if (prevT < c && st.t >= c) emit(st, { type: c < 0 ? 'count' : 'go', n: -c });
   for (const k of st.karts) {
+    // online: a puppet (guest side) is someone else's kart, drawn from the host's updates; a remote kart (host side) is
+    // driven on its guest's computer, so here it only gets its items handled
+    if (k.puppet) { stepPuppet(k, dt); continue; }
+    if (k.remote) { if (st.t >= 0) stepRemote(st, k, dt); continue; }
     const inp = k.player && !k.finished && input ? input : cpuInput(st, k, dt);  // after the finish line the CPU drives you
     if (st.t < 0) {
       // start boost: throttle first pressed in the last 0.7 s before GO
@@ -68,13 +72,79 @@ export function stepRace(st, dt, input = {}) {
     if (prevT < 0) { const t0 = st.startHeld.get(k.id); if (k.player ? (t0 !== undefined && t0 > -0.75) : k.startBoost) { k.boostT = 0.9; emit(st, { type: 'boost', id: k.id, start: true }); } }
     stepKart(st, k, inp, dt);
   }
+  if (st.guest) {   // the guest only moves its own kart; items, boxes, coins, places and the end come from the host
+    if (st.t >= 0) { pushOwnKart(st); for (const o of st.objs) { o.x += (o.vx || 0) * dt; o.y += (o.vy || 0) * dt; o.z += (o.vz || 0) * dt; } }
+    return;
+  }
   if (st.t >= 0) { collideKarts(st); stepObjects(st, dt); stepBoxes(st, dt); stepCoins(st, dt); }
   // places by progress (finished karts keep their finishing order)
   const order = [...st.karts].sort((a, b) => (a.finished && b.finished ? a.finishT - b.finishT : a.finished ? -1 : b.finished ? 1 : b.prog - a.prog));
   order.forEach((k, i) => { k.place = i + 1; });
-  // the race ends as soon as the player is in (CPUs still on the course get an estimated time); a CPU-only race runs until all are in
-  const me = st.karts.find((k) => k.player);
-  if (!st.over && (me ? me.finished : st.karts.every((k) => k.finished))) { st.over = true; st.overT = st.t; }
+  // the race ends as soon as the player is in (CPUs still on the course get an estimated time); with friends, once
+  // every person is in, or 30 s after the first one; a CPU-only race runs until all are in
+  const humans = st.karts.filter((k) => k.player || k.remote);
+  if (!st.over) {
+    const firstIn = Math.min(...humans.filter((k) => k.finished).map((k) => k.finishT));
+    if (humans.length ? humans.every((k) => k.finished) || st.t - firstIn > 30 : st.karts.every((k) => k.finished)) { st.over = true; st.overT = st.t; }
+  }
+}
+
+// ---- online play ----
+// what the driver's own computer decides (sent guest -> host) and what the host decides (sent host -> guests)
+export const PHYS = ['x', 'y', 'z', 'vz', 'air', 'glide', 'hop', 'yaw', 'speed', 'steer', 'drift', 'driftT', 'driftLevel', 'idx', 's', 'lat', 'prog', 'lastLap', 'finished', 'finishT', 'fallT', 'trick', 'trickT', 'wheel', 'offroad', 'visYaw', 'spinT', 'tumbleT', 'rocketT', 'boostT'];
+export const STATUS = ['item', 'itemCount', 'rollT', 'hold', 'coins', 'starT', 'shrinkT', 'place'];
+// host side: a remote kart's latest state from its guest (positions are eased in, not snapped)
+export function setRemotePhys(k, ph) {
+  for (const f of PHYS) if (f !== 'x' && f !== 'y' && f !== 'z' && f !== 'yaw' && ph[f] !== undefined) k[f] = ph[f];
+  k.net = { x: ph.x, y: ph.y, z: ph.z, yaw: ph.yaw, at: 0 };
+  if (k.netX === undefined) { k.x = ph.x; k.y = ph.y; k.z = ph.z; k.yaw = ph.yaw; k.netX = 1; }
+}
+// guest side: another kart's state from the host's update
+export function setPuppet(k, a) {
+  for (const f of PHYS) if (f !== 'x' && f !== 'y' && f !== 'z' && f !== 'yaw' && a[f] !== undefined) k[f] = a[f];
+  for (const f of STATUS) if (a[f] !== undefined) k[f] = a[f];
+  k.net = { x: a.x, y: a.y, z: a.z, yaw: a.yaw, at: 0 };
+  if (k.netX === undefined) { k.x = a.x; k.y = a.y; k.z = a.z; k.yaw = a.yaw; k.netX = 1; }
+}
+// ease a networked kart towards where its last update says it is now (dead reckoning along its heading)
+function easeNet(k, dt) {
+  const n = k.net; if (!n) return;
+  n.at = Math.min(0.25, n.at + dt);
+  const sp = k.speed || 0, tx = n.x + Math.cos(n.yaw) * sp * n.at, ty = n.y + Math.sin(n.yaw) * sp * n.at, f = Math.min(1, dt * 14);
+  if (Math.hypot(tx - k.x, ty - k.y) > 600) { k.x = tx; k.y = ty; k.z = n.z; k.yaw = n.yaw; return; }
+  k.x += (tx - k.x) * f; k.y += (ty - k.y) * f; k.z += (n.z + (k.air ? (k.vz || 0) * n.at : 0) - k.z) * f;
+  k.yaw = wrapA(k.yaw + wrapA(n.yaw - k.yaw) * f);
+}
+function stepPuppet(k, dt) { easeNet(k, dt); k.wheel += (k.speed || 0) * dt / 8; }
+// host side: items for a kart driven elsewhere (its item button presses arrive in k.netIn)
+function stepRemote(st, k, dt) {
+  easeNet(k, dt);
+  if (k.netLockT > 0) k.netLockT -= dt;
+  if (k.starT > 0) k.starT -= dt; if (k.shrinkT > 0) k.shrinkT -= dt;
+  const inp = k.netIn || {}; k.netIn = { itemHeld: inp.itemHeld, itemDir: inp.itemDir };
+  stepItems(st, k, inp, dt, k.spinT > 0 || k.tumbleT > 0);
+}
+// host side: what happened to a remote kart that its own computer has to do (a hit, a mushroom, the rocket...)
+function remoteFx(k, fx) { if (k.remote) (k.fxq || (k.fxq = [])).push(fx); }
+// guest side: do it
+export function applyFx(st, k, fx) {
+  if (fx.hit) {
+    if (fx.hit === 'spin') { k.spinT = 0.9; k.speed *= 0.35; } else { k.tumbleT = fx.tumbleT || 1.3; k.vz = fx.vz || 300; k.air = true; k.hop = true; }
+    k.drift = 0; k.driftT = 0; k.driftLevel = 0; k.boostT = 0;
+  }
+  if (fx.boost) k.boostT = Math.max(k.boostT, fx.boost);
+  if (fx.rocket) { k.rocketT = ROCKET_T; k.rLat = k.lat; k.spinT = 0; k.tumbleT = 0; k.drift = 0; k.driftT = 0; k.driftLevel = 0; }
+  if (fx.speed) k.speed += fx.speed;
+}
+// guest side: bump off the others (the host decides any star / rocket hits)
+function pushOwnKart(st) {
+  const me = st.karts.find((k) => k.player); if (!me) return;
+  for (const o of st.karts) {
+    if (o === me) continue;
+    const dx = me.x - o.x, dy = me.y - o.y, d = Math.hypot(dx, dy);
+    if (d >= KART_R * 2 || d < 1e-3 || Math.abs(me.z - o.z) > 50) continue;
+    const push = KART_R * 2 - d; me.x += dx / d * push * 0.5; me.y += dy / d * push * 0.5; me.speed *= 0.985;
+  }
 }
 
 // put a kart that fell back on the road (like being fished out): past the gap if it fell into it, else a bit back
@@ -200,6 +270,10 @@ function stepKart(st, k, inp, dt) {
     else emit(st, { type: 'lap', id: k.id, lap: lap + 1, final: lap + 1 === st.laps });
   }
   k.wheel += k.speed * dt / 8;
+  if (!st.guest) stepItems(st, k, inp, dt, stunned);
+}
+
+function stepItems(st, k, inp, dt, stunned) {
   // ---- items ----
   if (k.rollT > 0) { k.rollT -= dt; if (k.rollT <= 0) { k.item = rollItem(st, k); k.itemCount = k.item === 'dash3' ? 3 : 1; emit(st, { type: 'itemGot', id: k.id, item: k.item }); } }
   else if (k.item && !stunned && k.rocketT <= 0) {
@@ -231,10 +305,10 @@ const HOLDABLE = new Set(['banana', 'green', 'red']);
 function useItem(st, k, dir = 1) {
   const it = k.item, cx = Math.cos(k.yaw), cy = Math.sin(k.yaw);
   emit(st, { type: 'itemUse', id: k.id, item: it, dir });
-  if (it === 'dash' || it === 'dash3') { k.boostT = Math.max(k.boostT, 1.2); if (--k.itemCount <= 0) k.item = null; return; }
+  if (it === 'dash' || it === 'dash3') { k.boostT = Math.max(k.boostT, 1.2); remoteFx(k, { boost: 1.2 }); if (--k.itemCount <= 0) k.item = null; return; }
   if (it === 'star') { k.starT = 7; k.item = null; return; }
-  if (it === 'coin') { k.coins = Math.min(MAX_COINS, k.coins + 2); k.speed += 80; k.item = null; emit(st, { type: 'coin', id: k.id, n: 2 }); return; }
-  if (it === 'rocket') { k.rocketT = ROCKET_T; k.rLat = k.lat; k.spinT = 0; k.tumbleT = 0; k.drift = 0; k.driftT = 0; k.driftLevel = 0; k.item = null; return; }
+  if (it === 'coin') { k.coins = Math.min(MAX_COINS, k.coins + 2); k.speed += 80; remoteFx(k, { speed: 80 }); k.item = null; emit(st, { type: 'coin', id: k.id, n: 2 }); return; }
+  if (it === 'rocket') { remoteFx(k, { rocket: 1 }); k.rocketT = ROCKET_T; k.rLat = k.lat; k.spinT = 0; k.tumbleT = 0; k.drift = 0; k.driftT = 0; k.driftLevel = 0; k.item = null; return; }
   if (it === 'thunder') {
     // everyone else: spins, drops the item and shrinks for a while (longer the further ahead they are)
     const n = st.karts.length;
@@ -261,7 +335,8 @@ function useItem(st, k, dir = 1) {
 }
 
 function hitKart(st, k, kind, by) {
-  if (k.starT > 0 || k.tumbleT > 0 || k.rocketT > 0) return false;
+  if (k.starT > 0 || k.tumbleT > 0 || k.rocketT > 0 || k.netLockT > 0) return false;
+  if (k.remote) { k.netLockT = 0.6; remoteFx(k, { hit: kind }); }
   if (kind === 'spin') { k.spinT = 0.9; k.speed *= 0.35; } else { k.tumbleT = 1.3; k.vz = 300; k.air = true; k.hop = true; }
   k.drift = 0; k.driftT = 0; k.driftLevel = 0; k.boostT = 0;
   if (k.hold) { k.item = null; k.hold = 0; }   // a held item is dropped when you are hit
@@ -336,7 +411,7 @@ function stepBlue(st, o, dt) {
     emit(st, { type: 'blueBoom', x: tk.x, y: tk.y, z: tk.z, owner: o.owner });
     for (const q of st.karts) {
       if (Math.hypot(q.x - tk.x, q.y - tk.y) > 230 || Math.abs(q.z - tk.z) > 160) continue;
-      if (hitKart(st, q, 'tumble', o.owner) && q === tk) { q.tumbleT = 1.9; q.vz = 520; }
+      if (hitKart(st, q, 'tumble', o.owner) && q === tk) { q.tumbleT = 1.9; q.vz = 520; if (q.fxq) Object.assign(q.fxq[q.fxq.length - 1], { tumbleT: 1.9, vz: 520 }); }
     }
     return;
   }
