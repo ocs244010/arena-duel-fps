@@ -136,9 +136,11 @@ export class Bot {
   // sighting state so the normal reaction delay applies to the new one.
   pickEnemy(eye) {
     const g = this.game, p = this.p, now = g.time;
-    if (g.players.size <= 2) return g.other(p);
-    const alive = [...g.players.values()].filter((q) => q !== p && !q.dead);
-    if (!alive.length) return g.other(p);
+    const foe = (q) => q !== p && !(g.mode === 'team' && p.team && q.team === p.team); // チーム戦: never a teammate
+    const foes = [...g.players.values()].filter(foe);
+    if (g.players.size <= 2 || foes.length <= 1) return foes[0] || null;
+    const alive = foes.filter((q) => !q.dead);
+    if (!alive.length) return foes[0];
     if (this.target && !this.target.dead && alive.includes(this.target) && now < this.targetUntil) return this.target;
     let best = null, bestScore = Infinity;
     for (const q of alive) {

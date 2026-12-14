@@ -8,12 +8,14 @@
 // countdown is held until every client answered LOADED (or 30 s pass).
 import { Game, MAX_CMD_QUEUE as GAME_MAX_CMD_QUEUE } from './game.js';
 import { Bot } from './bot.js';
-import { TICK_MS, TICK_RATE, PLAYER_SKINS, PLAYER_COLORS, LOADOUTS, PHYSICS, defaultMaxClients } from './constants.js';
+import { TICK_MS, TICK_RATE, PLAYER_SKINS, PLAYER_COLORS, LOADOUTS, PHYSICS, ROOM_MAX, defaultMaxClients } from './constants.js';
 import { PROTOCOL_VERSION, MSG, compactSnapshot, validPaint } from './protocol.js';
 import { loadMap as defaultLoadMap } from './map.js';
 import { MAPS } from '../maps/index.js';
 
-const MODES = ['duel', 'arena', 'royale'];
+const MODES = ['duel', 'arena', 'ffa', 'team', 'royale'];
+// how many players each lobby mode takes: [min, max]
+const LOBBY_PLAYERS = { duel: [2, 2], arena: [2, 2], ffa: [2, 4], team: [2, 4] };
 const MAX_SPECTATORS = 2;     // watchers beside the players (each costs the host one more snapshot stream)
 const LOAD_TIMEOUT_MS = 30000; // a client that never reports LOADED after a map change does not block the others forever
 
@@ -38,7 +40,7 @@ export class GameSession {
     // lobby (rooms made with 部屋を作る): the match is held until the members are ready; the leader (the host) picks
     // the stage / mode / rules meanwhile
     this.lobby = !!this.opts.lobby;
-    if (this.lobby) this.game.setHold(true);
+    if (this.lobby) { this.game.setHold(true); this.opts.maxClients = ROOM_MAX; this.autoMaxClients = false; }
   }
   // release a held countdown (map loads) - never while the lobby is open
   releaseHold() { if (!this.lobby) this.game.setHold(false); }
@@ -48,18 +50,49 @@ export class GameSession {
     return local ? local.id : (hs.length ? Math.min(...hs.map((c) => c.id)) : null);
   }
   lobbyMsg() {
-    const leader = this.leaderId();
-    return { t: MSG.LOBBY, open: this.lobby, leader, players: this.humans().map((c) => ({ id: c.id, name: c.name, ready: c.id === leader || !!c.ready })), map: this.map.name, mode: this.opts.mode, rules: { loadout: this.game.rules.loadout, physics: this.game.rules.physics } };
+    const leader = this.leaderId(), check = this.lobbyCheck();
+    return { t: MSG.LOBBY, open: this.lobby, leader, startable: check.ok, why: check.why,
+      players: this.humans().map((c) => ({ id: c.id, name: c.name, ready: c.id === leader || !!c.ready, role: c.role || 'player', team: c.team || 1, watching: !!c.watching })),
+      map: this.map.name, mode: this.opts.mode, rules: { loadout: this.game.rules.loadout, physics: this.game.rules.physics } };
+  }
+  // can the chosen members play this mode? (player count per mode, both teams filled in チーム戦)
+  lobbyCheck() {
+    const ps = this.humans().filter((c) => (c.role || 'player') === 'player'), [lo, hi] = LOBBY_PLAYERS[this.opts.mode] || [2, 2];
+    if (ps.length < lo) return { ok: false, why: `プレイヤーが${lo}人以上必要です` };
+    if (ps.length > hi) return { ok: false, why: `このモードのプレイヤーは${hi}人までです（ほかの人を観戦にしてください）` };
+    if (this.opts.mode === 'team' && !(ps.some((c) => (c.team || 1) === 1) && ps.some((c) => c.team === 2))) return { ok: false, why: '両方のチームに1人以上必要です' };
+    return { ok: true, why: '' };
+  }
+  // a new member: plays if this mode has room for another player, else watches; in チーム戦 joins the smaller team
+  assignRole(c) {
+    const ps = this.humans().filter((o) => o !== c && (o.role || 'player') === 'player');
+    const hi = (LOBBY_PLAYERS[this.opts.mode] || [2, 2])[1];
+    c.role = ps.length < hi ? 'player' : 'spec';
+    const n1 = ps.filter((o) => (o.team || 1) === 1).length, n2 = ps.filter((o) => o.team === 2).length;
+    c.team = n2 < n1 ? 2 : 1;
+  }
+  // put the members into the game as the lobby set them: players (with their team) in, those watching out
+  applyRoles() {
+    for (const c of this.humans()) {
+      const watch = (c.role || 'player') === 'spec';
+      c.watching = watch;
+      const p = this.game.players.get(c.id);
+      if (watch) { if (p) this.game.removePlayer(c.id); continue; }
+      const team = this.opts.mode === 'team' ? (c.team || 1) : 0;
+      if (!p) this.game.addPlayer(c.id, c.name, { skin: c.skin, color: c.color, team });
+      else p.team = team;
+    }
   }
   broadcastLobby() { if (!this.opts.lobby) return; const m = this.lobbyMsg(); for (const c of this.clients.values()) if (c.joined || c.spectator) this.send(c, m); }
   // every member but the leader ready, and at least two players: start the match
   checkLobbyStart() {
     if (!this.lobby || this.changing) return;
     const hs = this.humans(), leader = this.leaderId();
-    if (hs.length < 2 || !hs.every((c) => c.id === leader || c.ready)) return;
+    if (hs.length < 2 || !hs.every((c) => c.id === leader || c.ready) || !this.lobbyCheck().ok) return;
     this.lobby = false;
     for (const c of this.clients.values()) c.ready = false;
     this.matches++;
+    this.applyRoles();
     this.game.resetMatch(); this.game.setHold(this.pendingLoads.size > 0);
     this.log('lobby: everyone ready, match starts');
     this.broadcastLobby();
@@ -69,6 +102,8 @@ export class GameSession {
     if (!this.opts.lobby) return;
     this.lobby = true; this.inter = null;
     for (const c of this.clients.values()) { c.ready = false; c.vote = null; }
+    // everyone is back in the game world for the lobby (those who watched too)
+    for (const c of this.humans()) { c.watching = false; if (!this.game.players.has(c.id)) this.game.addPlayer(c.id, c.name, { skin: c.skin, color: c.color }); }
     this.game.resetMatch(); this.game.setHold(true);
     this.broadcastVotes(); this.broadcastLobby();
   }
@@ -139,7 +174,8 @@ export class GameSession {
           return;
         }
         const humans = [...this.game.players.values()].filter((p) => !p.isBot).length;
-        if (humans + this.bots.size >= this.opts.maxClients) {
+        if (this.opts.lobby && this.humans().length >= ROOM_MAX) { this.send(c, { t: MSG.KICK, reason: 'server full' }); setTimeout(() => c.link.close(), 500); return; }
+        if (!this.opts.lobby && humans + this.bots.size >= this.opts.maxClients) {
           // make room by dropping a bot - an already-eliminated one first, so a live royale fight is not cut short
           const b = [...this.bots.keys()].find((id) => this.game.players.get(id)?.dead) ?? [...this.bots.keys()][0];
           if (b !== undefined) this.removeBot(b); else { this.send(c, { t: MSG.KICK, reason: 'server full' }); setTimeout(() => c.link.close(), 500); return; }
@@ -149,7 +185,10 @@ export class GameSession {
         c.skin = PLAYER_SKINS.includes(msg.skin) ? msg.skin : null;
         c.color = Number.isInteger(msg.color) && msg.color >= 0 && msg.color < PLAYER_COLORS.length ? msg.color : null;
         c.joined = true;
-        this.game.addPlayer(c.id, c.name, { skin: c.skin, color: c.color });
+        if (this.opts.lobby) this.assignRole(c);
+        // a room whose match is already running: the newcomer watches until the next lobby
+        if (this.opts.lobby && !this.lobby) { c.role = 'spec'; c.watching = true; }
+        else { if (!this.opts.lobby && this.opts.mode === 'team') c.team = this.smallerTeam(); this.game.addPlayer(c.id, c.name, { skin: c.skin, color: c.color, team: !this.opts.lobby && this.opts.mode === 'team' ? c.team : 0 }); }
         // a client that just joined may still be loading the arena (map + lighting bake). If it says it will report LOADED
         // (msg.ld, sent by this game's browser client), hold the countdown until it does - exactly as after a map change -
         // so the other player's match does not start without it. Clients that do not send ld are not waited for.
@@ -159,7 +198,7 @@ export class GameSession {
         // bot fill: duel/arena top up to 2 players total; royale fills the whole lobby (maxClients) so practice
         // matches have real elimination pressure instead of a single opponent.
         if (msg.bot && this.bots.size === 0) {
-          const want = this.opts.mode === 'royale' ? this.opts.maxClients : 2;
+          const want = this.opts.mode === 'royale' || this.opts.mode === 'ffa' || this.opts.mode === 'team' ? this.opts.maxClients : 2;
           const skill = Number.isFinite(msg.botSkill) ? msg.botSkill : undefined;
           while (this.game.players.size < want) this.addBot(undefined, skill);
         }
@@ -210,6 +249,15 @@ export class GameSession {
         this.broadcastVotes();
         break;
       }
+      case MSG.ROLE: {
+        if (!c.joined || !this.lobby || c.id !== this.leaderId()) return;
+        const o = this.clients.get(msg.id); if (!o || !o.joined) return;
+        if (msg.role === 'player' || msg.role === 'spec') o.role = msg.role;
+        if (msg.team === 1 || msg.team === 2) o.team = msg.team;
+        o.ready = false;
+        this.broadcastLobby();
+        break;
+      }
       case MSG.REMATCH: {
         if (c.joined && this.lobby) { c.ready = msg.ready !== false; this.broadcastLobby(); this.checkLobbyStart(); return; }
         if (c.joined && msg.lobby && this.inter) { if (c.id === this.leaderId()) this.backToLobby(); return; } // leader: back to the lobby
@@ -239,11 +287,12 @@ export class GameSession {
 
   addBot(name, skill) {
     const id = this.nextId++;
-    const p = this.game.addPlayer(id, name || this.nextBotName(), { isBot: true });
+    const p = this.game.addPlayer(id, name || this.nextBotName(), { isBot: true, team: this.opts.mode === 'team' ? this.smallerTeam() : 0 });
     this.bots.set(id, new Bot(this.game, p, { skill: skill ?? 0.7, seed: this.opts.seed + id }));
     this.broadcastInfo();
     return id;
   }
+  smallerTeam() { let a = 0, b = 0; for (const p of this.game.players.values()) { if (p.team === 1) a++; else if (p.team === 2) b++; } return b < a ? 2 : 1; }
   removeBot(id) { this.game.removePlayer(id); this.bots.delete(id); }
   // "ボット1", "ボット2", ...: the lowest number no current bot is using, so names never repeat in a lobby
   nextBotName() {
@@ -278,7 +327,7 @@ export class GameSession {
   broadcastVotes() { const m = this.votesMsg(); for (const c of this.clients.values()) if (c.joined) this.send(c, m); }
   checkAllReady() {
     if (!this.inter) return;
-    const hs = this.humans();
+    const hs = this.humans().filter((c) => !c.watching);
     if (hs.length && hs.every((c) => c.ready)) this.startNext();
   }
   // Start the next match now: same map -> reset in place; new map or mode -> rebuild the game (async map load).
@@ -315,10 +364,10 @@ export class GameSession {
     const game = this.newGame(map, this.opts.mode);
     // a bot-filled lobby follows the new mode's size: duel/arena are 1v1, royale fills up to maxClients
     const hadBots = this.bots.size > 0, botSkill = hadBots ? [...this.bots.values()][0].skill : undefined;
-    const wantBots = Math.max(0, (this.opts.mode === 'royale' ? this.opts.maxClients : 2) - this.humans().length);
+    const wantBots = Math.max(0, (this.opts.mode === 'royale' || this.opts.mode === 'ffa' || this.opts.mode === 'team' ? this.opts.maxClients : 2) - this.humans().length);
     while (hadBots && this.bots.size > wantBots) this.bots.delete([...this.bots.keys()].pop());
-    for (const c of this.clients.values()) if (c.joined) { const p = game.addPlayer(c.id, c.name, { skin: c.skin, color: c.color }); const op = old.players.get(c.id); if (op) p.ping = op.ping; }
-    for (const [id, b] of this.bots) { const p = game.addPlayer(id, b.p.name, { isBot: true }); this.bots.set(id, new Bot(game, p, { skill: b.skill, seed: this.opts.seed + id })); }
+    for (const c of this.clients.values()) if (c.joined && !c.watching) { const p = game.addPlayer(c.id, c.name, { skin: c.skin, color: c.color, team: this.opts.mode === 'team' && !this.lobby ? (c.team || 1) : 0 }); const op = old.players.get(c.id); if (op) p.ping = op.ping; }
+    for (const [id, b] of this.bots) { const p = game.addPlayer(id, b.p.name, { isBot: true, team: this.opts.mode === 'team' ? (b.p.team || 2) : 0 }); this.bots.set(id, new Bot(game, p, { skill: b.skill, seed: this.opts.seed + id })); }
     this.game = game;
     for (const c of this.clients.values()) c.cmdWindow = []; // the rate window counts in game.time, which restarts at 0
     while (hadBots && this.bots.size < wantBots) this.addBot(undefined, botSkill);

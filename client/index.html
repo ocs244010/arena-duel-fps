@@ -62,7 +62,7 @@
     <div class="es-next">
       <div class="es-row">
         <label>次のステージ <select id="es-map"></select></label>
-        <label>モード <select id="es-mode"><option value="duel">デュエル</option><option value="arena">アリーナ</option></select></label>
+        <label>モード <select id="es-mode"><option value="duel">デュエル（5分間で倒した数）</option><option value="arena">ラウンド制（1キルで決着）</option><option value="ffa">個人戦（2〜4人）</option><option value="team">チーム戦（2〜4人）</option></select></label>
         <label>武器 <select id="es-loadout"><option value="all">全部使える</option><option value="ak">AKだけ</option><option value="sr">SRだけ</option><option value="handgun">ハンドガンだけ</option><option value="knife">ナイフだけ</option></select></label>
         <label>動き <select id="es-physics"><option value="apex">キビキビ</option><option value="vq3">VQ3</option><option value="cpm">CPM</option></select></label>
         <button id="es-rematch" class="primary">再戦</button>
@@ -74,6 +74,31 @@
     </div>
   </div>
 </div>
+<div id="wardrobe" class="hidden">
+  <div class="wr-panel">
+    <div class="wr-head"><div class="wr-title">更衣室</div><button id="wr-close">戻る</button></div>
+      <div class="ident">
+        <canvas id="wr-preview" width="210" height="280" title="あなたのキャラ（クリックで絵を描く）"></canvas>
+        <div class="ident-col">
+          <select id="skin" class="gone"></select><span id="skin-blurb" class="blurb"></span>
+          <span class="gone"><span id="colors" class="palette"></span><span id="color-name"></span></span>
+          <div class="row"><button id="btn-paint">キャラに絵を描く</button></div>
+          <div class="row gal-btns"><button id="btn-gal-load" title="別のパソコンで書き出した絵のファイルを読み込む">読み込み</button><button id="btn-gal-save" title="このパソコンに保存">名前をつけて保存</button></div>
+          <input id="gal-file" type="file" accept="image/png,image/webp,.png" class="gone">
+          <span id="paint-note" class="blurb"></span>
+        </div>
+      </div>
+      <div id="gal-save" class="gal-panel hidden">
+        <div class="row"><input id="gal-name" type="text" maxlength="20" placeholder="絵の名前"><button id="gal-ok" class="primary">保存</button><button id="gal-save-x">やめる</button></div>
+      </div>
+      <div id="gal-load" class="gal-panel">
+        <div class="gal-head"><span>保存した絵（「使う」でキャラに付く・「書き出す」で別のパソコン用のファイルにする）</span></div>
+        <div id="gal-list"></div>
+      </div>
+  </div>
+</div>
+<div id="god-labels" class="hidden"></div>
+<button id="god-back" class="hidden">神視点に戻る</button>
 <div id="lobby" class="hidden">
   <div class="lb-panel">
     <div class="lb-head">
@@ -84,7 +109,7 @@
     <div class="lb-rules">
       <div id="lb-rules-edit" class="lb-rules-edit hidden">
         <label>ステージ <select id="lb-map"></select></label>
-        <label>モード <select id="lb-mode"><option value="duel">デュエル</option><option value="arena">アリーナ</option></select></label>
+        <label>モード <select id="lb-mode"><option value="duel">デュエル（5分間で倒した数）</option><option value="arena">ラウンド制（1キルで決着）</option><option value="ffa">個人戦（2〜4人）</option><option value="team">チーム戦（2〜4人）</option></select></label>
         <label>武器 <select id="lb-loadout"><option value="all">全部使える</option><option value="ak">AKだけ</option><option value="sr">SRだけ</option><option value="handgun">ハンドガンだけ</option><option value="knife">ナイフだけ</option></select></label>
         <label>動き <select id="lb-physics"><option value="apex">キビキビ</option><option value="vq3">VQ3</option><option value="cpm">CPM</option></select></label>
       </div>
@@ -95,17 +120,35 @@
   </div>
 </div>
 <div id="menu">
+  <div id="char-card">
+    <input id="name" class="cc-name" maxlength="24" value="" placeholder="名前を入力" title="クリックして名前を変える" spellcheck="false">
+    <span class="cc-name-hint">名前はクリックで変えられる</span>
+    <canvas id="skin-preview" width="180" height="240" title="あなたのキャラ"></canvas>
+    <button id="btn-wardrobe" class="cc-btn">更衣室</button>
+  </div>
   <div class="panel">
-    <h1>ARENA DUEL</h1>
-    <p class="sub">1対1で撃ち合うアリーナFPS。友達とルームコードで対戦するか、ボットと練習できます</p>
+    <h1 class="mc-logo">ARENA DUEL</h1>
+    <div class="view-bar"><button class="view-back">戻る</button><span class="view-title"></span></div>
+    <p class="sub v-home">撃ち合いFPSとカートレース</p>
+    <div class="home-btns v-home">
+      <button class="mc-btn" data-go="fps">FPS</button>
+      <button class="mc-btn" data-go="race">レース</button>
+    </div>
+    <div class="home-btns v-fps">
+      <button class="mc-btn" data-go="solo">ひとりで</button>
+      <button class="mc-btn" data-go="multi">みんなと</button>
+      <button class="mc-btn" data-go="settings">設定</button>
+    </div>
+    <div class="home-btns v-race">
+      <button class="mc-btn" data-go="race-solo">ひとりで</button>
+      <button class="mc-btn" disabled title="準備中">みんなと<small>準備中</small></button>
+      <button class="mc-btn" data-go="race-settings">設定</button>
+    </div>
     <button id="btn-resume" class="primary">試合に戻る（Esc）</button>
     <button id="btn-quit">やめてホームに戻る</button>
     <button id="btn-connect" class="gone" tabindex="-1">接続</button>
     <input id="server" type="hidden" value="">
-    <div class="menu-sec pre">
-      <label>名前 <input id="name" maxlength="24" value=""></label>
-    </div>
-    <div class="menu-sec pre" id="p2p-panel">
+    <div class="menu-sec pre v-multi" id="p2p-panel">
       <div class="sec-h">友達と対戦</div>
       <p class="sec-help">どちらか1人が「部屋を作る」を押し、出てきたコードを相手に送ります。相手はコードを入れて「参加」を押します</p>
       <div class="row"><button id="btn-host" class="primary">部屋を作る</button><input id="room" placeholder="コードを入力" maxlength="12" autocapitalize="characters" spellcheck="false"><button id="btn-join">参加</button></div>
@@ -118,58 +161,51 @@
         <div class="row"><button id="btn-copy-link" class="hidden">招待リンクをコピー</button><button id="btn-copy-code" class="hidden">コードをコピー</button></div>
       </details>
     </div>
-    <div class="menu-sec pre">
-      <div class="sec-h">ひとりで練習</div>
-      <div class="row"><select id="bot-skill"><option value="easy">かんたん</option><option value="normal">ふつう</option><option value="hard">むずかしい</option><option value="pro">プロ</option></select><button id="btn-practice">ボットと練習</button></div>
-      <span class="blurb">ボットの強さ（反応の速さ・狙いの正確さ）</span>
-    </div>
-    <div class="menu-sec pre">
-      <div class="sec-h">試合のルール <span class="sec-note">部屋を作る人と、練習のときに使われます</span></div>
+    <div class="menu-sec pre v-solo">
+      <div class="sec-h">試合のルール <span class="sec-note">友達との対戦のルールはロビーで決めます</span></div>
       <label>ステージ <select id="map"></select><span id="map-blurb" class="blurb"></span></label>
-      <label>モード <select id="mode"><option value="duel">デュエル</option><option value="arena">アリーナ</option></select><span id="mode-blurb" class="blurb"></span></label>
+      <label>モード <select id="mode"><option value="duel">デュエル（5分間で倒した数）</option><option value="arena">ラウンド制（1キルで決着）</option><option value="ffa">個人戦（2〜4人）</option><option value="team">チーム戦（2〜4人）</option></select><span id="mode-blurb" class="blurb"></span></label>
       <label>武器 <select id="loadout"><option value="all">全部使える</option><option value="ak">AKだけ</option><option value="sr">SRだけ</option><option value="handgun">ハンドガンだけ</option><option value="knife">ナイフだけ</option></select><span id="loadout-blurb" class="blurb"></span></label>
       <label>動き <select id="physics"><option value="apex">キビキビ（おすすめ）</option><option value="vq3">VQ3（元の動き）</option><option value="cpm">CPM（上級者向け）</option></select><span id="physics-blurb" class="blurb"></span></label>
     </div>
-    <details id="settings" class="menu-sec"><summary class="sec-h">設定（見た目・マウス・画面）</summary>
-      <div class="ident">
-        <canvas id="skin-preview" width="96" height="128" title="相手から見たあなたのキャラ"></canvas>
-        <div class="ident-col">
-          <select id="skin" class="gone"></select><span id="skin-blurb" class="blurb"></span>
-          <span class="gone"><span id="colors" class="palette"></span><span id="color-name"></span></span>
-          <div class="row"><button id="btn-paint">キャラに絵を描く</button></div>
-          <div class="row gal-btns"><button id="btn-gal-load" title="別のパソコンで書き出した絵のファイルを読み込む">読み込み</button><button id="btn-gal-save" title="このパソコンに保存">名前をつけて保存</button></div>
-          <div class="row gal-btns"><button id="btn-gal-list">保存した絵を見る</button></div>
-          <input id="gal-file" type="file" accept="image/png,image/webp,.png" class="gone">
-          <span id="paint-note" class="blurb"></span>
-        </div>
-      </div>
-      <div id="gal-save" class="gal-panel hidden">
-        <div class="row"><input id="gal-name" type="text" maxlength="20" placeholder="絵の名前"><button id="gal-ok" class="primary">保存</button><button id="gal-save-x">やめる</button></div>
-      </div>
-      <div id="gal-load" class="gal-panel hidden">
-        <div class="gal-head"><span>このパソコンに保存した絵（「使う」でキャラに付く・「書き出す」で別のパソコン用のファイルにする）</span><button id="gal-load-x">閉じる</button></div>
-        <div id="gal-list"></div>
-      </div>
-      <label>マウス感度 <input id="sens" type="range" min="1" max="20" step="0.5" value="5"><span id="sens-v">5</span></label>
-      <span class="blurb set-help">マウスを動かしたときの振り向く速さ。大きいほど少しの動きで大きく向きが変わる</span>
-      <label>視野角 <input id="fov" type="range" min="80" max="130" step="1" value="100"><span id="fov-v">100</span></label>
-      <span class="blurb set-help">画面に映る範囲の広さ（度）。大きいほど周りが見えるが、遠くの物は小さく見える</span>
+    <div class="menu-sec pre v-solo solo-start">
+      <label>ボットの強さ <select id="bot-skill"><option value="easy">かんたん</option><option value="normal">ふつう</option><option value="hard">むずかしい</option><option value="pro">プロ</option></select><span class="blurb">反応の速さと狙いの正確さが変わる</span></label>
+      <button id="btn-practice" class="primary big">ボットと練習を始める</button>
+    </div>
+    <div class="menu-sec v-race-solo">
+      <div class="sec-h">レースのルール <span class="sec-note">CPU 7台と3周で競争。あなたのキャラがカートに乗ります</span></div>
+      <label>コース <select id="race-course"></select><span id="race-course-blurb" class="blurb"></span></label>
+      <label>CPUの強さ <select id="race-skill"><option value="easy">かんたん</option><option value="normal">ふつう</option><option value="hard">むずかしい</option></select><span class="blurb">CPUの速さが変わる</span></label>
+    </div>
+    <div class="menu-sec v-race-solo solo-start">
+      <button id="btn-race" class="primary big">レースを始める</button>
+    </div>
+    <div class="menu-sec v-race-settings">
+      <div class="sec-h">レースの操作</div>
+      <table id="race-keys" class="race-keys"></table>
+    </div>
+    <details id="settings" class="menu-sec v-settings v-race-settings" open><summary class="sec-h">設定（マウス・画面）</summary>
+      <label class="v-settings">マウス感度 <input id="sens" type="range" min="1" max="20" step="0.5" value="5"><span id="sens-v">5</span></label>
+      <span class="blurb set-help v-settings">マウスを動かしたときの振り向く速さ。大きいほど少しの動きで大きく向きが変わる</span>
+      <label class="v-settings">視野角 <input id="fov" type="range" min="80" max="130" step="1" value="100"><span id="fov-v">100</span></label>
+      <span class="blurb set-help v-settings">画面に映る範囲の広さ（度）。大きいほど周りが見えるが、遠くの物は小さく見える</span>
       <label>音量 <input id="vol" type="range" min="0" max="1" step="0.05" value="0.8"></label>
-      <label><input id="opt-cshair" type="checkbox"> 照準を大きくする <span class="blurb">画面の真ん中の狙いの印を大きく表示する</span></label>
+      <label class="v-settings"><input id="opt-cshair" type="checkbox"> 照準を大きくする <span class="blurb">画面の真ん中の狙いの印を大きく表示する</span></label>
       <label><input id="opt-lite" type="checkbox"> 軽量モード <span class="blurb">動作の軽さを優先（光の演出・ぼかし効果を省き、解像度を抑える）。カクつくときはオン、きれいな画面で遊ぶならオフ</span></label>
-      <details id="adv-panel"><summary>詳細設定（ふつうは変えなくてOK）</summary>
+      <details id="adv-panel" class="v-settings"><summary>詳細設定（ふつうは変えなくてOK）</summary>
+        <label><input id="opt-perf" type="checkbox"> 動作状況を表示 <span class="blurb">試合中に右上のグラフ（fps・通信の速さ）と画面下の移動速度を出す。カクつきを調べるとき用</span></label>
         <label>描画解像度 <input id="opt-scale" type="range" min="50" max="100" step="5"> <span id="opt-scale-v"></span></label>
         <span class="blurb set-help">軽量モードのときの画面の細かさ。下げるほど軽くなるが、少しぼやける</span>
         <label>相手の動きのなめらかさ <input id="opt-interp" type="range" min="1" max="4" step="1" value="2"><span id="opt-interp-v"></span></label>
         <span class="blurb set-help">相手の動きを何コマ分ためてから表示するか。大きいほど通信が不安定でもカクつきにくいが、相手の表示が少し遅れる（おすすめ: 2）</span>
       </details>
-      <details id="keys-panel"><summary>キー設定</summary>
+      <details id="keys-panel" class="v-settings"><summary>キー設定</summary>
         <table id="keys"></table>
         <div class="row"><button id="keys-reset">初期設定に戻す</button></div>
         <div id="keys-hint" class="blurb">変えたい操作をクリックして、キーかマウスボタンを押してください（Escで取り消し）</div>
       </details>
     </details>
-    <p id="help" class="help">操作: WASD 移動 · SPACE ジャンプ · 左SHIFT ダッシュ · 左CTRL しゃがむ · 左クリック 撃つ · R リロード · 右クリック 構える（SRはスコープ）· 1〜4 / ホイール 武器の持ち替え · TAB 点数表 · Esc メニュー</p>
+    <p id="help" class="help v-settings">操作: WASD 移動 · SPACE ジャンプ · 左SHIFT ダッシュ · 左CTRL しゃがむ · 左クリック 撃つ · R リロード · 右クリック 構える（SRはスコープ）· 1〜4 / ホイール 武器の持ち替え · TAB 点数表 · Esc メニュー</p>
     <div id="full-panel" class="hidden"><p id="full-text"></p><div class="row"><button id="btn-full-watch" class="primary">観戦する</button><button id="btn-full-practice">ボットと練習</button></div></div>
     <div id="menu-status"></div>
   </div>
@@ -185,14 +221,14 @@
       <div id="pe-palette" class="palette"></div>
       <label class="pe-row">自由な色 <input id="pe-color" type="color" value="#d02a2a"></label>
     </div>
-    <div class="pe-group"><label class="pe-row">ブラシの太さ <input id="pe-size" type="range" min="0.3" max="6" step="0.1"> <span id="pe-size-v"></span></label>
+    <div class="pe-group"><label class="pe-row">ブラシの太さ <input id="pe-size" type="range" min="0.1" max="6" step="0.1"> <span id="pe-size-v"></span></label>
       <label class="pe-row"><input id="pe-mirror" type="checkbox"> 左右対称に描く</label>
     </div>
     <div class="pe-group"><div class="pe-label">向き</div>
       <div class="pe-tools"><button data-view="front">前</button><button data-view="back">後ろ</button><button data-view="left">左</button><button data-view="right">右</button></div>
     </div>
     <div class="pe-tools"><button id="pe-undo">元に戻す</button><button id="pe-clear">全部消す</button></div>
-    <p class="pe-help">左ドラッグで描く ・ 右ドラッグで回転 ・ ホイールでマウスの位置に拡大縮小 ・ 中ボタン（またはShift+右）ドラッグで画面を移動 ・ 前・後ろなどのボタンで元の位置に ・ Ctrl+Zで元に戻す<br>パーツ塗り: クリックした部品（腕・胸など）をまるごと塗る<br>「保存して閉じる」の絵がキャラに付き、対戦相手と観戦者にも見えます。設定画面の「名前をつけて保存」で何枚でも残せます</p>
+    <p class="pe-help">左ドラッグで描く ・ 右ドラッグで回転 ・ ホイールでマウスの位置に拡大縮小 ・ 中ボタン（またはShift+右）ドラッグで画面を移動 ・ 前・後ろなどのボタンで元の位置に ・ Ctrl+Zで元に戻す<br>パーツ塗り: クリックした部品（腕・胸など）をまるごと塗る<br>「保存して閉じる」の絵がキャラに付き、対戦相手と観戦者にも見えます。更衣室の「保存した絵」の一覧にも自動で入ります</p>
     <div id="pe-status"></div>
     <div class="pe-tools pe-end"><button id="pe-save" class="primary">保存して閉じる</button><button id="pe-cancel">閉じる</button></div>
   </div>

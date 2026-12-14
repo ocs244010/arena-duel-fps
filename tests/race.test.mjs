@@ -1,0 +1,126 @@
+// Kart race (client/race/): the course geometry and whole races run headless.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildTrack, COURSES, WALL } from '../client/race/track.js';
+import { createRace, stepRace, LAPS } from '../client/race/sim.js';
+
+const T = buildTrack(COURSES.seaside);
+const field = (player) => Array.from({ length: 8 }, (_, i) => ({ name: 'K' + i, color: i, player: player && i === 5 }));
+function run(st, input, maxT = 240) { const ev = {}; for (let i = 0; i < maxT * 120 && !st.over; i++) { stepRace(st, 1 / 120, typeof input === 'function' ? input(st) : input); for (const e of st.events) ev[e.type] = (ev[e.type] || 0) + 1; st.events.length = 0; } return ev; }
+
+test('course: a closed loop of sensible length that only meets itself at a bridge', () => {
+  assert.ok(T.length > 25000 && T.length < 45000, 'lap length ' + T.length);
+  // parts of the course more than 3000 apart along the lap stay two barrier widths apart
+  for (let i = 0; i < T.N; i += 8) for (let j = 0; j < T.N; j += 8) {
+    const along = Math.min(Math.abs(i - j), T.N - Math.abs(i - j)) * T.step;
+    if (along < 3000) continue;
+    const d = Math.hypot(T.pos[i * 3] - T.pos[j * 3], T.pos[i * 3 + 1] - T.pos[j * 3 + 1]);
+    // ...unless one passes over the other on a bridge, with room for a kart underneath
+    if (d <= WALL * 2 + 200) assert.ok(Math.abs(T.pos[i * 3 + 2] - T.pos[j * 3 + 2]) > 300 && (T.bridge[i] || T.bridge[j]), `samples ${i} and ${j} only ${Math.round(d)} apart`);
+  }
+  // locate() round-trips a point at a lateral offset
+  const p = T.point(5000, 200), l = T.locate(p[0], p[1]);
+  assert.ok(Math.abs(l.s - 5000) < 2 && Math.abs(l.lat - 200) < 2);
+});
+
+test('race: 8 CPU karts all finish 3 laps, places 1..8, items, glider jumps and coins happen', () => {
+  const st = createRace(T, field(false), { skill: 'normal', seed: 99 });
+  const ev = run(st, null);
+  assert.ok(st.over, 'race over');
+  assert.ok(st.karts.every((k) => k.finished), 'everyone finished');
+  assert.deepEqual([...st.karts.map((k) => k.place)].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8]);
+  const times = st.karts.map((k) => k.finishT).sort((a, b) => a - b);
+  assert.ok(times[0] > LAPS * 22 && times[7] < LAPS * 60, 'finish times ' + times.map((t) => t.toFixed(1)));
+  assert.ok(ev.itemUse > 10 && ev.box > 10 && ev.boost > 10 && ev.ramp >= 8, JSON.stringify(ev));
+  // every kart flies the glider jump each lap (unless knocked off it), and coins get picked up
+  assert.ok(ev.glider >= 20 && (ev.fall || 0) <= 4, 'glider ' + ev.glider + ' falls ' + ev.fall);
+  assert.ok(ev.coin > 40 && st.karts.some((k) => k.coins === 10), 'coins ' + ev.coin);
+  for (const k of st.karts) assert.ok(Number.isFinite(k.x) && Number.isFinite(k.y) && Number.isFinite(k.z));
+});
+
+test('player: a held drift through a bend charges a mini-turbo; no throttle means no progress', () => {
+  const st = createRace(T, field(true), { seed: 3 });
+  run(st, { throttle: false }, 8);
+  assert.ok(st.karts[5].prog < 0, 'stays behind the line without throttle');
+  // full throttle for a while, then hold a left drift until the blue spark, and let go
+  const st2 = createRace(T, field(true), { seed: 3 });
+  run(st2, { throttle: true }, 3.2);   // up to speed, still on the start straight
+  const levels = []; let boosts = 0;
+  for (let i = 0; i < 400 && st2.karts[5].driftLevel < 1; i++) { stepRace(st2, 1 / 120, { throttle: true, steer: 0.6, drift: true }); for (const e of st2.events) if (e.type === 'driftLevel' && e.id === 5) levels.push(e.level); st2.events.length = 0; }
+  stepRace(st2, 1 / 120, { throttle: true, steer: 0, drift: false });
+  for (const e of st2.events) if (e.type === 'boost' && e.id === 5) boosts++;
+  assert.ok(levels.includes(1), 'drift reached the blue spark: ' + levels);
+  assert.equal(boosts, 1, 'releasing the drift fires the mini-turbo');
+  assert.ok(st2.karts[5].boostT > 0.5);
+});
+
+test('glider gap: a kart that drives off the cliff slowly falls and is put back past the gap', () => {
+  const st = createRace(T, field(true), { seed: 5 });
+  const k = st.karts[5], G = T.glider;
+  const p = T.point(G.gapFrom - 40, 0), l = T.locate(p[0], p[1]);
+  Object.assign(k, { x: p[0], y: p[1], z: l.z, idx: l.idx, s: l.s, yaw: l.yaw, speed: 200, prog: l.s });
+  st.t = 1;
+  const seen = [];
+  for (let i = 0; i < 120 * 4; i++) { stepRace(st, 1 / 120, { throttle: false }); for (const e of st.events) if (e.id === 5) seen.push(e.type); st.events.length = 0; }
+  assert.ok(seen.includes('fall') && seen.includes('respawn'), seen.join(','));
+  assert.ok(k.s > G.gapTo && !T.inGap(k.s), 'back on the road after the gap');
+});
+
+test('items: left click throws forward, right click backward, holding keeps the item behind as a shield', () => {
+  const st = createRace(T, [{ name: 'P', color: 0, player: true }], { seed: 11 });
+  st.t = 1; const k = st.karts[0];
+  const step = (inp) => { stepRace(st, 1 / 120, { throttle: true, ...inp }); };
+  // green shell, right click: it rolls backwards
+  k.item = 'green'; k.itemCount = 1;
+  step({ itemPress: true, itemHeld: true, itemDir: -1 }); step({ itemHeld: true, itemDir: -1 });
+  assert.equal(k.hold, -1, 'held out behind while the button is down'); assert.equal(st.objs.length, 0);
+  step({ itemRelease: true, itemDir: -1 });
+  const sh = st.objs.find((o) => o.owner === 0 && o.type === 'green');
+  assert.ok(sh, 'thrown on release');
+  assert.ok(Math.cos(sh.yaw - k.yaw) < -0.9, 'heading backwards');
+  // banana, left click: lobbed forward, lands ahead of the kart
+  st.objs.length = 0; k.item = 'banana';
+  step({ itemPress: true, itemRelease: true, itemDir: 1 });
+  for (let i = 0; i < 120; i++) step({ throttle: false, brake: true });
+  const b = st.objs.find((o) => o.type === 'banana');
+  assert.ok(b && !b.fly, 'banana landed');
+  assert.ok((b.x - k.x) * Math.cos(k.yaw) + (b.y - k.y) * Math.sin(k.yaw) > 150, 'in front of the kart');
+  // a held banana blocks a shell coming from behind
+  st.objs.length = 0; k.item = 'banana'; k.hold = 0;
+  step({ itemPress: true, itemHeld: true, itemDir: 1 });
+  const cx = Math.cos(k.yaw), cy = Math.sin(k.yaw);
+  st.objs.push({ id: 999, type: 'green', x: k.x - cx * 140, y: k.y - cy * 140, z: k.z, yaw: k.yaw, idx: k.idx, owner: 0, age: 1, bounces: 0, speed: 2050, target: -1 });
+  const seen = [];
+  for (let i = 0; i < 30; i++) { step({ itemHeld: true, itemDir: 1 }); for (const e of st.events) if (e.id === 0) seen.push(e.type); st.events.length = 0; }
+  assert.ok(seen.includes('block') && !seen.includes('hit'), seen.join(','));
+  assert.equal(k.item, null);
+});
+
+test('items: holding behind with right click, a left click throws it forward instead', () => {
+  const st = createRace(T, [{ name: 'P', color: 0, player: true }], { seed: 12 });
+  st.t = 1; const k = st.karts[0];
+  k.item = 'green'; k.itemCount = 1;
+  stepRace(st, 1 / 120, { throttle: true, itemPress: true, itemHeld: true, itemDir: -1 });
+  assert.equal(k.hold, -1);
+  stepRace(st, 1 / 120, { throttle: true, itemRelease: true, itemDir: 1 });   // what race.js sends for a left click while holding with right
+  const sh = st.objs.find((o) => o.owner === 0);
+  assert.ok(sh && Math.cos(sh.yaw - k.yaw) > 0.9, 'thrown forward');
+});
+
+test('every course: a clean loop, and 8 CPUs finish it with the glider jump working', () => {
+  for (const id of Object.keys(COURSES)) {
+    const C = buildTrack(COURSES[id]);
+    for (let i = 0; i < C.N; i += 8) for (let j = 0; j < C.N; j += 8) {
+      const along = Math.min(Math.abs(i - j), C.N - Math.abs(i - j)) * C.step;
+      if (along < 3000) continue;
+      if (Math.hypot(C.pos[i * 3] - C.pos[j * 3], C.pos[i * 3 + 1] - C.pos[j * 3 + 1]) <= WALL * 2 + 200) assert.ok(Math.abs(C.pos[i * 3 + 2] - C.pos[j * 3 + 2]) > 300 && (C.bridge[i] || C.bridge[j]), id + ': parts too close');
+    }
+    let minR = Infinity; for (let i = 0; i < C.N; i++) minR = Math.min(minR, 1 / Math.max(1e-9, Math.abs(C.curv[i])));
+    assert.ok(minR > WALL, `${id}: a bend tighter than the barrier (${Math.round(minR)})`);
+    assert.ok(C.bridge.some((b) => b), id + ': has a bridge over itself');
+    const st = createRace(C, field(false), { seed: 21 });
+    const ev = run(st, null);
+    assert.ok(st.over && st.karts.every((k) => k.finished), id + ': everyone finished');
+    assert.ok(ev.glider >= 20 && (ev.fall || 0) <= 4, `${id}: glider ${ev.glider} falls ${ev.fall}`);
+  }
+});

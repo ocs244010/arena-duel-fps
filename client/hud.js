@@ -5,7 +5,21 @@ import { WEAPON_DEFS, WEAPON_ORDER, WEAPONS, ITEMS, EV, ROYALE, playerColorHex }
 import { MAPS } from '../maps/index.js';
 
 const $ = (id) => document.getElementById(id);
-const MODE_TITLE = { duel: 'デュエル', arena: 'アリーナ', royale: 'バトルロイヤル' };
+const MODE_TITLE = { duel: 'デュエル', arena: 'ラウンド制', ffa: '個人戦', team: 'チーム戦', royale: 'バトルロイヤル' };
+export const TEAM_NAME = { 1: 'チームA', 2: 'チームB' };
+const TEAM_COLOR = { 1: '#ff7a5c', 2: '#4ab3ff' };
+// the match result line for this viewer: チーム戦 is won by a team, the other modes by a player
+function resultText(e, cg) {
+  if (e.mode === 'team') {
+    const my = e.scores && e.scores[cg.localId] ? e.scores[cg.localId].team : 0;
+    if (!e.winnerTeam) return { text: '引き分け', cls: '' };
+    if (cg.spectator || !my) return { text: `${TEAM_NAME[e.winnerTeam]}の勝利`, cls: '' };
+    return my === e.winnerTeam ? { text: '勝利', cls: 'win' } : { text: '敗北', cls: 'lose' };
+  }
+  if (e.winner == null) return { text: '引き分け', cls: '' };
+  if (cg.spectator) return { text: `${(e.scores && e.scores[e.winner] && e.scores[e.winner].name) || ''} の勝利`, cls: '' };
+  return e.winner === cg.localId ? { text: '勝利', cls: 'win' } : { text: '敗北', cls: 'lose' };
+}
 const LOADOUT_TITLE = { all: '全部使える', ak: 'AKだけ', sr: 'SRだけ', handgun: 'ハンドガンだけ', knife: 'ナイフだけ' };
 const PHYSICS_TITLE = { apex: 'キビキビ', vq3: 'VQ3', cpm: 'CPM' };
 // display-only translations (the simulation keeps its own English ids / texts)
@@ -108,11 +122,23 @@ export class Hud {
     const snap = cg.latestSnap;
     // a spectator has no player: show the two players side by side instead (lower id on the left)
     const sorted = snap ? [...snap.players].sort((a, b) => a.id - b.id) : [];
-    const me = cg.spectator ? sorted[0] : snap && snap.players.find((x) => x.id === cg.localId);
-    const them = cg.spectator ? sorted[1] : snap && snap.players.find((x) => x.id !== cg.localId);
-    this.set('score-me', me ? me.f : 0); this.set('score-them', them ? them.f : '-');
-    this.set('name-me', me ? me.n : ''); this.set('name-them', them ? them.n : '待機中...');
-    this.tint('name-me', me); this.tint('name-them', them); // names in the players' chosen colours
+    let me = cg.spectator ? sorted[0] : snap && snap.players.find((x) => x.id === cg.localId);
+    let them = cg.spectator ? sorted[1] : snap && snap.players.find((x) => x.id !== cg.localId);
+    if (snap && cg.game.mode === 'team') {
+      // チーム戦: the two team totals (yours on the left)
+      const tot = { 1: 0, 2: 0 }; for (const x of snap.players) if (x.tm) tot[x.tm] += x.f;
+      const mine = (!cg.spectator && me && me.tm) || 1, other = mine === 1 ? 2 : 1;
+      this.set('score-me', tot[mine]); this.set('score-them', tot[other]);
+      this.set('name-me', TEAM_NAME[mine] + (cg.spectator ? '' : '（味方）')); this.set('name-them', TEAM_NAME[other]);
+      $('name-me').style.color = TEAM_COLOR[mine]; $('name-them').style.color = TEAM_COLOR[other]; this.cache['tint:name-me'] = this.cache['tint:name-them'] = TEAM_COLOR[mine] + 'x';
+    } else {
+      // 個人戦: the right box is whoever leads among the others
+      if (snap && cg.game.mode === 'ffa' && !cg.spectator) { const others = snap.players.filter((x) => x.id !== cg.localId).sort((a, b) => b.f - a.f); them = others[0]; }
+      if (snap && cg.game.mode === 'ffa' && cg.spectator) { const all = [...snap.players].sort((a, b) => b.f - a.f); me = all[0]; them = all[1]; }
+      this.set('score-me', me ? me.f : 0); this.set('score-them', them ? them.f : '-');
+      this.set('name-me', me ? me.n : ''); this.set('name-them', them ? (cg.game.mode === 'ffa' && !cg.spectator ? 'トップ: ' : '') + them.n : '待機中...');
+      this.tint('name-me', me); this.tint('name-them', them); // names in the players' chosen colours
+    }
     const m = cg.game.match;
     const arena = cg.game.mode === 'arena';
     const royale = cg.game.mode === 'royale';
@@ -207,9 +233,7 @@ export class Hud {
       case EV.COUNTDOWN: this.hideEnd(); this.center(e.seconds > 0 ? String(e.seconds) : '開始', 900, e.round ? `第${e.round}ラウンド` : ''); break;
       case EV.MATCH_START: this.hideEnd(); this.center('開始！', 1200); break;
       case EV.MATCH_END: {
-        const win = e.winner === cg.localId;
-        const wname = e.winner != null && e.scores && e.scores[e.winner] ? e.scores[e.winner].name : '';
-        this.center(e.winner == null ? '引き分け' : cg.spectator ? `${wname} の勝利` : win ? '勝利' : '敗北', 1400);
+        this.center(resultText(e, cg).text, 1400);
         clearTimeout(this.endTimer); this.endTimer = setTimeout(() => this.showEnd(e, cg), 1200); // let the last frag / fanfare land first
         break;
       }
@@ -236,8 +260,9 @@ export class Hud {
     const es = this.es;
     const me = cg.localId;
     const banner = $('es-banner');
-    banner.textContent = e.winner == null ? '引き分け' : cg.spectator ? `${(e.scores && e.scores[e.winner] && e.scores[e.winner].name) || ''} の勝利` : e.winner === me ? '勝利' : '敗北';
-    banner.className = e.winner == null || cg.spectator ? '' : e.winner === me ? 'win' : 'lose';
+    const res = resultText(e, cg);
+    banner.textContent = res.text + (e.mode === 'team' && e.teamScores ? `  ${e.teamScores[1]} - ${e.teamScores[2]}` : '');
+    banner.className = res.cls;
     $('endscreen').classList.toggle('watcher', !!cg.spectator); // a spectator has no vote / rematch, only LEAVE
     const dur = fmt(e.duration || 0);
     $('es-sub').textContent = `${mapTitle(e.map || this.mapName)} · ${MODE_TITLE[e.mode] || e.mode || ''} · ${dur}${e.overtime ? '（延長）' : ''}${e.mode === 'arena' ? ` · ${e.rounds}ラウンド` : ''}`;
@@ -251,7 +276,7 @@ export class Hud {
     const head = `<tr><th>プレイヤー</th>${e.mode === 'royale' ? '<th>順位</th>' : ''}${e.mode === 'arena' ? '<th>ラウンド</th>' : ''}<th>キル</th><th>デス</th><th>ダメージ</th><th>命中率</th>${usedW.map((w) => `<th title="${WNAME_JA[w] || WEAPON_DEFS[w].name}">${WSHORT[w]}</th>`).join('')}${anyAwards ? '<th>メダル</th>' : ''}</tr>`;
     const rows = ids.map((id) => { const s = e.scores[id]; const cls = [id === e.winner ? 'winner' : '', id === me ? 'me' : ''].join(' ').trim();
       const wcells = usedW.map((w) => { const b = (s.byWeapon || {})[w]; return b ? `<td class="w">${pct(b.hits, b.shots)}%<small>${b.hits}/${b.shots}</small></td>` : '<td class="w">-</td>'; }).join('');
-      return `<tr class="${cls}"><td>${esc(s.name)}${s.bot ? '（ボット）' : ''}</td>${e.mode === 'royale' ? `<td>${s.placement != null ? s.placement + '位' : '-'}</td>` : ''}${e.mode === 'arena' ? `<td>${s.rounds}</td>` : ''}<td>${s.frags}</td><td>${s.deaths}</td><td>${s.dmg}</td><td>${pct(s.hits, s.shots)}%</td>${wcells}${anyAwards ? `<td>${medals(s)}</td>` : ''}</tr>`; }).join('');
+      return `<tr class="${cls}"><td>${s.team ? `<span style="color:${TEAM_COLOR[s.team]}">[${TEAM_NAME[s.team].slice(-1)}]</span> ` : ''}${esc(s.name)}${s.bot ? '（ボット）' : ''}</td>${e.mode === 'royale' ? `<td>${s.placement != null ? s.placement + '位' : '-'}</td>` : ''}${e.mode === 'arena' ? `<td>${s.rounds}</td>` : ''}<td>${s.frags}</td><td>${s.deaths}</td><td>${s.dmg}</td><td>${pct(s.hits, s.shots)}%</td>${wcells}${anyAwards ? `<td>${medals(s)}</td>` : ''}</tr>`; }).join('');
     $('es-table').innerHTML = head + rows;
     // next match controls start from the current map / mode; the selects only send a vote when the player changes them
     const allowed = cg.maps || MAPS.map((m) => m.id);
@@ -302,7 +327,11 @@ export class Hud {
   spectating(name, count, watcher = false) {
     const key = name == null ? '' : name + '|' + count + '|' + watcher; if (this.cache.spec === key) return; this.cache.spec = key;
     const el = $('spec-msg'); el.classList.toggle('hidden', name == null); this.el.classList.toggle('spectating', name != null);
-    if (name != null) el.innerHTML = watcher
+    el.classList.toggle('god', watcher === 'god');
+    if (name != null) el.innerHTML = watcher === 'god'
+      ? `観戦中：<b>神視点</b><small>名前をクリックすると、その人の視点で見られます</small>`
+      : watcher === 'follow' ? `観戦中：<b>${esc(name)}</b> の視点<small>「神視点に戻る」でマップ全体の表示に戻ります</small>`
+      : watcher
       ? `観戦中：<b>${esc(name)}</b> の視点<small>クリック / Space で視点を切り替え · Esc でメニュー</small>`
       : `観戦中：<b>${esc(name)}</b>（残り${count}人）<small>クリック / Space で観戦する相手を切り替え · Esc でメニュー</small>`;
   }

@@ -105,6 +105,9 @@ export const ITEM_HALF = 15;
 export const MATCH = {
   duel: { timelimit: 5 * 60 * 1000, fraglimit: 0, respawnMin: 1700, respawnForce: 5000, warmup: 3000, intermission: 30000, physics: 'apex' },
   arena: { rounds: 10, roundTimelimit: 90 * 1000, respawnMin: 0, respawnForce: 0, roundRest: 2000, roundCountdown: 3000, warmup: 3000, intermission: 30000, physics: 'apex' },
+  // 個人戦 (free for all, 2-4 players) and チーム戦 (two teams, friendly fire off): the duel rules with more players
+  ffa: { timelimit: 5 * 60 * 1000, fraglimit: 0, respawnMin: 1700, respawnForce: 5000, warmup: 3000, intermission: 30000, physics: 'apex' },
+  team: { timelimit: 6 * 60 * 1000, fraglimit: 0, respawnMin: 1700, respawnForce: 5000, warmup: 3000, intermission: 30000, physics: 'apex' },
   royale: { timelimit: 6 * 60 * 1000, fraglimit: 0, respawnMin: 0, respawnForce: 0, warmup: 3000, intermission: 30000, physics: 'vq3' },
 };
 export const PHYSICS = ['apex', 'vq3', 'cpm'];
@@ -120,7 +123,10 @@ export const APEX = { accelerate: 50, friction: 30, airaccelerate: 12, airwishsp
 // [shrinkStart, shrinkEnd] (ms since the match started). Standing with your origin farther than the current radius
 // from the centre takes `damage` every `tickMs` (a Game.damage call with mod 'zone', like fall/lava damage).
 export const ROYALE = { maxPlayers: 6, startRadius: 1400, endRadius: 260, shrinkStart: 20000, shrinkEnd: 5 * 60 * 1000, damage: 4, tickMs: 500 };
-export function defaultMaxClients(mode) { return mode === 'royale' ? ROYALE.maxPlayers : 2; }
+export function defaultMaxClients(mode) { return mode === 'royale' ? ROYALE.maxPlayers : mode === 'ffa' || mode === 'team' ? 4 : 2; }
+// deathmatch-style modes (respawns, frags, a time limit): the duel rules, also for 個人戦 / チーム戦
+export const DM_MODES = ['duel', 'ffa', 'team'];
+export const ROOM_MAX = 4; // people in one room (players + those watching)
 // CPM (Challenge ProMode Arena) air movement: pm_airaccelerate stays 1 for diagonal strafes, reversing direction uses
 // cpm_airstopaccelerate, a sideways-only strafe caps the wish speed at cpm_airwishspeed with pm_strafeaccelerate, and a
 // pure forward/back input steers the horizontal velocity toward the view (PM_Aircontrol, cpm_aircontrol). Ground

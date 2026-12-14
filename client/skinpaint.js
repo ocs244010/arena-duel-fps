@@ -132,7 +132,7 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
   const charts = model.paintLayout.charts;
 
   // ---- state + UI ----
-  let tool = 'pen', rgb = [208, 42, 42], hex = '#d02a2a', size = 1.5, mirror = true, dirty = false;
+  let tool = 'pen', rgb = [208, 42, 42], hex = '#d02a2a', size = 0.1, mirror = true, dirty = false;
   const undo = [];
   const sizeEl = $('pe-size'), sizeV = $('pe-size-v'), colorEl = $('pe-color');
   const setColor = (h) => { hex = h; rgb = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); colorEl.value = h; [...$('pe-palette').children].forEach((d) => d.classList.toggle('on', d.dataset.c === h)); if (tool === 'eraser' || tool === 'pick') setTool('pen'); };
@@ -155,13 +155,15 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
   // ---- painting ----
   const dab = (p, n) => {
     const r2 = size * size, d = img.data;
+    const put = (k) => { const i = k * 4; if (tool === 'eraser') d[i + 3] = 0; else { d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = 255; } };
+    let hit = false, best = -1, bestD = 1; // a very thin brush still paints the texel nearest to the cursor
     for (const k of texels) {
-      const dx = pos[k * 3] - p.x, dy = pos[k * 3 + 1] - p.y, dz = pos[k * 3 + 2] - p.z;
-      if (dx * dx + dy * dy + dz * dz > r2) continue;
+      const dx = pos[k * 3] - p.x, dy = pos[k * 3 + 1] - p.y, dz = pos[k * 3 + 2] - p.z, q = dx * dx + dy * dy + dz * dz;
+      if (q > r2 && q >= bestD) continue;
       if (nrm[k * 3] * n.x + nrm[k * 3 + 1] * n.y + nrm[k * 3 + 2] * n.z < 0.2) continue; // the far side of a thin part
-      const i = k * 4;
-      if (tool === 'eraser') d[i + 3] = 0; else { d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = 255; }
+      if (q <= r2) { put(k); hit = true; } else { best = k; bestD = q; }
     }
+    if (!hit && best >= 0) put(best);
   };
   const dabSym = (p, n) => { dab(p, n); if (mirror && Math.abs(p.y) > size * 0.5) dab(new THREE.Vector3(p.x, -p.y, p.z), new THREE.Vector3(n.x, -n.y, n.z)); };
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -219,8 +221,8 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
     if (drag.kind === 'orbit') { yaw -= (e.clientX - drag.x) * 0.01; pitch = Math.max(-1.2, Math.min(1.2, pitch + (e.clientY - drag.y) * 0.01)); drag.x = e.clientX; drag.y = e.clientY; return; }
     const h = hitAt(e); if (!h) { last = null; return; }
     if (tool !== 'pen' && tool !== 'eraser') return;
-    if (last && last.p.distanceTo(h.p) < size * 4) { // fill the gap between two pointer events with dabs
-      const steps = Math.ceil(last.p.distanceTo(h.p) / Math.max(0.3, size * 0.5));
+    if (last && last.p.distanceTo(h.p) < Math.max(size * 4, 3)) { // fill the gap between two pointer events with dabs
+      const steps = Math.ceil(last.p.distanceTo(h.p) / Math.max(0.12, size * 0.5));
       for (let i = 1; i <= steps; i++) { const t = i / steps; dabSym(last.p.clone().lerp(h.p, t), last.n.clone().lerp(h.n, t).normalize()); }
     } else dabSym(h.p, h.n);
     last = h; commit();
@@ -251,7 +253,10 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
   const frame = () => {
     raf = requestAnimationFrame(frame);
     const w = canvas.clientWidth, h = canvas.clientHeight;
-    if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) { renderer.setSize(w, h, false); camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix(); }
+    if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) renderer.setSize(w, h, false);
+    // the camera is new each time the editor opens: always match its aspect to the canvas (the renderer may already
+    // have the right size from last time, which used to leave a reopened editor stretched)
+    const asp = w / Math.max(1, h); if (Math.abs(camera.aspect - asp) > 1e-4) { camera.aspect = asp; camera.updateProjectionMatrix(); }
     placeCam(); renderer.render(scene, camera);
   };
   frame();
@@ -287,7 +292,8 @@ export function openPaintEditor({ skin, color, skinName = skin, onClose = () => 
 let previewRenderer = null, previewTicket = 0;
 export function renderPreview(canvas, skin, color, opts = {}) {
   // opts.data: draw this drawing instead of the one in use (gallery thumbnails); opts.done: called once drawn
-  const thumb = opts.data !== undefined, ticket = thumb ? 0 : ++previewTicket;
+  // one pending draw per canvas: a newer request for the same canvas wins (the home and 更衣室 previews draw together)
+  const thumb = opts.data !== undefined, ticket = thumb ? 0 : (canvas._previewTicket = ++previewTicket);
   try {
     if (!previewRenderer) {
       previewRenderer = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), antialias: true, alpha: true });
@@ -295,7 +301,7 @@ export function renderPreview(canvas, skin, color, opts = {}) {
     }
   } catch { return false; }
   const draw = (img) => {
-    if (!thumb && ticket !== previewTicket) return;
+    if (!thumb && ticket !== canvas._previewTicket) return;
     const W = canvas.width, H = canvas.height, k = 3, r = previewRenderer;
     r.setPixelRatio(1); r.setSize(W * k, H * k, false);
     const scene = new THREE.Scene();
@@ -313,7 +319,7 @@ export function renderPreview(canvas, skin, color, opts = {}) {
     camera.position.set(135, 0, 8); camera.lookAt(0, 0, 6);
     r.render(scene, camera);
     const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, W, H);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(W / 2, H - H / 16, W * 0.27, H * 0.047, 0, 0, Math.PI * 2); ctx.fill(); // blob shadow
     ctx.drawImage(r.domElement, 0, 0, W, H);
     model.setPaintTexture(null, null); if (tex) tex.dispose(); model.dispose(); r.renderLists.dispose();

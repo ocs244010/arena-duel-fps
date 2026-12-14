@@ -30,8 +30,8 @@ fs.mkdirSync(path.join(OUT, 'vendor/three/build'), { recursive: true });
 fs.copyFileSync(path.join(three, 'build/three.module.js'), path.join(OUT, 'vendor/three/build/three.module.js'));
 const jsm = path.join(three, 'examples/jsm');
 const needed = new Set(); const queue = [];
-for (const f of fs.readdirSync(path.join(ROOT, 'client/render'))) {
-  const s = fs.readFileSync(path.join(ROOT, 'client/render', f), 'utf8');
+for (const dir of ['client/render', 'client/race']) for (const f of fs.readdirSync(path.join(ROOT, dir))) {
+  const s = fs.readFileSync(path.join(ROOT, dir, f), 'utf8');
   for (const m of s.matchAll(/three\/addons\/([^'"]+)/g)) queue.push(m[1]);
 }
 while (queue.length) {

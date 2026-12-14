@@ -160,6 +160,14 @@ The browser can host the match itself over a WebRTC DataChannel. Finding each ot
    host is the leader and picks the stage / mode / weapon rule / movement right there; the others press 準備OK. When
    every member but the leader is ready the match starts (a rule change clears the ready flags). After a match the
    leader can take everyone back to the lobby (ロビーに戻る) instead of voting a rematch.
+   Up to 4 people fit in a room. The leader sets each member's part on their card: a player (a team, チームA / チームB,
+   in チーム戦) or 観戦 (神視点). Modes: デュエル / アリーナ (2 players), 個人戦 (ffa, 2-4 players, everyone for
+   themselves, most frags in 5 minutes) and チーム戦 (team, two teams, no friendly fire, team frag total in 6
+   minutes, team 1 spawns on the west half, team 2 on the east). The lobby says why it cannot start yet (too many /
+   too few players, an empty team). Watchers are out of the match: they see the whole map from straight above (the
+   camera's near plane cuts the ceiling away) with every player's name on it, and clicking a name shows that
+   player's own first-person view (「神視点に戻る」 goes back up). Someone who joins while a match runs watches until
+   the next lobby.
 4. If a guest's connection drops, it rejoins the same room code by itself (up to 8 tries, 2 s apart); the host's
    room re-registers with the signalling server when that link drops, so the code keeps working.
 The host runs the authoritative simulation (zero ping for the host, the direct peer-to-peer round trip for the guest).
