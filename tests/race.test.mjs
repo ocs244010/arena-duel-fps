@@ -117,10 +117,65 @@ test('every course: a clean loop, and 8 CPUs finish it with the glider jump work
     }
     let minR = Infinity; for (let i = 0; i < C.N; i++) minR = Math.min(minR, 1 / Math.max(1e-9, Math.abs(C.curv[i])));
     assert.ok(minR > WALL, `${id}: a bend tighter than the barrier (${Math.round(minR)})`);
-    assert.ok(C.bridge.some((b) => b), id + ': has a bridge over itself');
     const st = createRace(C, field(false), { seed: 21 });
     const ev = run(st, null);
     assert.ok(st.over && st.karts.every((k) => k.finished), id + ': everyone finished');
-    assert.ok(ev.glider >= 20 && (ev.fall || 0) <= 4, `${id}: glider ${ev.glider} falls ${ev.fall}`);
+    if (C.glider) assert.ok(ev.glider >= 20 && (ev.fall || 0) <= 4, `${id}: glider ${ev.glider} falls ${ev.fall}`);
+    else assert.ok(!ev.fall, `${id}: nobody falls`);
   }
+});
+
+test('controls: SHIFT drifts, SPACE jumps on the ground and does the jump action off a ramp', () => {
+  const st = createRace(T, [{ name: 'P', color: 0, player: true }], { seed: 4 });
+  st.t = 1; const k = st.karts[0];
+  for (let i = 0; i < 240; i++) stepRace(st, 1 / 120, { throttle: true });
+  stepRace(st, 1 / 120, { throttle: true, jump: true });
+  assert.ok(k.air && k.hop && !k.drift, 'a small jump, no drift');
+  for (let i = 0; i < 60; i++) stepRace(st, 1 / 120, { throttle: true });
+  // off a ramp: SPACE in the air is the jump action, and it boosts right away, still mid-air
+  k.air = true; k.hop = false; k.vz = 500; k.z += 2; st.events.length = 0;
+  stepRace(st, 1 / 120, { throttle: true, jump: true, trick: true });
+  assert.ok(k.air && k.boostT > 0.2, 'boosting while still in the air');
+  assert.ok(st.events.some(e => e.type === 'boost' && e.trick));
+});
+
+test('items: rocket drives itself (even over the glider gap), thunder shrinks everyone else, the blue shell hits the leader', () => {
+  const use = { throttle: true, itemPress: true, itemRelease: true, itemDir: 1 };
+  // rocket on every course: it carries the kart a long way and never drops it
+  for (const name of Object.keys(COURSES)) {
+    const C = buildTrack(COURSES[name]);
+    const st = createRace(C, [{ name: 'P', color: 0, player: true }], { seed: 3 }); st.t = 0.5;
+    const k = st.karts[0]; let falls = 0;
+    for (let lap = 0; lap < 6; lap++) {
+      k.item = 'rocket'; k.itemCount = 1; k.rollT = 0;
+      const p0 = k.prog; stepRace(st, 1 / 120, use);
+      assert.ok(k.rocketT > 0, name);
+      for (let i = 0; i < 6.5 * 120; i++) { stepRace(st, 1 / 120, { throttle: true }); for (const e of st.events) if (e.type === 'fall') falls++; st.events.length = 0; }
+      assert.ok(k.rocketT === 0 && k.prog - p0 > 9000, `${name}: rocket moved ${Math.round(k.prog - p0)}`);
+    }
+    assert.equal(falls, 0, name + ': no falls on the rocket');
+  }
+  // thunder
+  const st = createRace(T, field(true), { seed: 8 });
+  run(st, { throttle: true }, 12);
+  const me = st.karts[5]; me.item = 'thunder'; me.rollT = 0; st.karts[0].item = 'green';
+  stepRace(st, 1 / 120, use);
+  for (const o of st.karts) if (o !== me && o.starT <= 0) { assert.ok(o.shrinkT > 2.5 && !o.item, 'shrunk ' + o.id); }
+  assert.ok(me.shrinkT <= 0);
+  // blue shell: thrown from the back, it reaches whoever leads and blows them up
+  const st2 = createRace(T, field(true), { seed: 9 });
+  run(st2, { throttle: true }, 15);
+  const last = st2.karts.find((q) => q.place === 8); last.item = 'blue'; last.rollT = 0; last.itemWait = 0;
+  if (last.player) stepRace(st2, 1 / 120, use);
+  let boom = null;
+  for (let i = 0; i < 40 * 120 && !boom; i++) { const leader = st2.karts.find((q) => q.place === 1); stepRace(st2, 1 / 120, { throttle: true }); for (const e of st2.events) if (e.type === 'blueBoom') boom = { e, leader }; st2.events.length = 0; }
+  assert.ok(boom, 'the blue shell exploded');
+  assert.ok(Math.hypot(boom.e.x - boom.leader.x, boom.e.y - boom.leader.y) < 300);
+});
+
+test('race: it ends as soon as the player finishes, without waiting for the CPUs', () => {
+  const st = createRace(T, field(true), { seed: 5 });
+  const me = st.karts[5];
+  for (let i = 0; i < 400 * 120 && !st.over; i++) { stepRace(st, 1 / 120, null); st.events.length = 0; }
+  assert.ok(st.over && me.finished && st.overT === me.finishT);
 });

@@ -33,27 +33,35 @@ function noiseNormalMap(size, scale, strength) {
 
 // ---------- sky dome: gradient, sun glow and drifting clouds ----------
 export function makeSky(theme = 'seaside') {
-  const snow = theme === 'snow';
+  const SKY = { seaside: [[0.16, 0.42, 0.86], [0.70, 0.86, 0.98], 0.52, 0], snow: [[0.30, 0.50, 0.80], [0.86, 0.91, 0.97], 0.44, 0], desert: [[0.18, 0.46, 0.86], [0.96, 0.86, 0.70], 0.68, 0], city: [[0.015, 0.02, 0.06], [0.07, 0.09, 0.20], 0.74, 1] }[theme] || null;
+  const [zc, hc, cv, night] = SKY;
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { sunDir: { value: SUN_DIR.clone() }, time: { value: 0 }, zenC: { value: new THREE.Vector3(...(snow ? [0.30, 0.50, 0.80] : [0.16, 0.42, 0.86])) }, horC: { value: new THREE.Vector3(...(snow ? [0.86, 0.91, 0.97] : [0.70, 0.86, 0.98])) }, cover: { value: snow ? 0.44 : 0.52 } },
+    uniforms: { sunDir: { value: SUN_DIR.clone() }, time: { value: 0 }, zenC: { value: new THREE.Vector3(...zc) }, horC: { value: new THREE.Vector3(...hc) }, cover: { value: cv }, night: { value: night } },
     vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = modelViewMatrix * vec4(position,1.0); gl_Position = projectionMatrix * p; gl_Position.z = gl_Position.w * 0.99999; }',
     fragmentShader: `
-      varying vec3 vDir; uniform vec3 sunDir; uniform float time; uniform vec3 zenC; uniform vec3 horC; uniform float cover;
+      varying vec3 vDir; uniform vec3 sunDir; uniform float time; uniform vec3 zenC; uniform vec3 horC; uniform float cover; uniform float night;
       float h(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
       float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
       float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * n(p); p *= 2.03; a *= 0.5; } return v; }
       void main(){
         vec3 d = normalize(vDir); float up = clamp(d.z, -1.0, 1.0);
         vec3 zen = zenC, hor = horC, low = vec3(0.80, 0.90, 0.97);
-        vec3 col = up > 0.0 ? mix(hor, zen, pow(up, 0.55)) : low;
+        vec3 col = up > 0.0 ? mix(hor, zen, pow(up, 0.55)) : mix(low, hor, night);
         float s = max(dot(d, sunDir), 0.0);
-        col += vec3(1.0, 0.85, 0.6) * pow(s, 8.0) * 0.35 + vec3(1.0, 0.95, 0.85) * pow(s, 600.0) * 3.0;
+        col += (vec3(1.0, 0.85, 0.6) * pow(s, 8.0) * 0.35 + vec3(1.0, 0.95, 0.85) * pow(s, 600.0) * 3.0) * (1.0 - night);
+        if (night > 0.5) {
+          // the moon and the stars
+          col += vec3(0.85, 0.9, 1.0) * smoothstep(0.9993, 0.9996, s) * 1.6 + vec3(0.3, 0.4, 0.7) * pow(s, 40.0) * 0.25;
+          vec2 sp = floor(d.xy / (abs(d.z) + 0.3) * 220.0);
+          float st = step(0.9965, h(sp)) * smoothstep(0.05, 0.3, up);
+          col += vec3(st) * (0.6 + 0.4 * sin(time * 2.0 + h(sp + 7.0) * 30.0));
+        }
         if (up > 0.02) {
           vec2 uv = d.xy / (up + 0.12) * 1.6 + vec2(time * 0.004, time * 0.0015);
           float c = smoothstep(cover, cover + 0.26, fbm(uv));
           float shade = 0.82 + 0.18 * fbm(uv * 2.0 + 3.0);
-          col = mix(col, vec3(1.0) * shade, c * smoothstep(0.02, 0.18, up) * 0.92);
+          col = mix(col, mix(vec3(1.0), vec3(0.10, 0.12, 0.22), night) * shade, c * smoothstep(0.02, 0.18, up) * 0.92);
         }
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
@@ -67,7 +75,11 @@ export function makeSky(theme = 'seaside') {
 // ---------- the course ----------
 export function buildCourse(scene, T, { lite = false } = {}) {
   seedN = 7;
-  const snow = T.def.theme === 'snow';   // スノーピーク: snow, pines, a frozen ravine, mountains all round
+  const theme = T.def.theme || 'seaside';
+  const snow = theme === 'snow';     // スノーピーク: snow, pines, a frozen ravine, mountains all round
+  const desert = theme === 'desert'; // デザートキャニオン: sand dunes, red mesas, cacti, pyramids
+  const city = theme === 'city';     // ナイトシティ: flat streets, tall lit buildings, street lamps, a flyover
+  const seaside = theme === 'seaside';
   const N = T.N, G = T.glider;
   const inGapS = (s) => T.inGap(((s % T.length) + T.length) % T.length);
   const inTunnel = (s) => T.tunnels.some(([a, b]) => s >= a && s <= b);
@@ -98,13 +110,13 @@ export function buildCourse(scene, T, { lite = false } = {}) {
   });
   const roadMat = new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.82, metalness: 0.0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   shadowy(ribbon(-ROAD_HALF, ROAD_HALF, 2, 2, 640, roadMat), false, true);
-  const curbTex = canvasTex(64, 128, (g, w, h) => { g.fillStyle = snow ? '#2a6fe0' : '#e8342a'; g.fillRect(0, 0, w, h / 2); g.fillStyle = '#f6f6f6'; g.fillRect(0, h / 2, w, h / 2); g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(0, 0, 6, h); });
+  const curbTex = canvasTex(64, 128, (g, w, h) => { g.fillStyle = snow ? '#2a6fe0' : city ? '#f2c12a' : '#e8342a'; g.fillRect(0, 0, w, h / 2); g.fillStyle = '#f6f6f6'; g.fillRect(0, h / 2, w, h / 2); g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(0, 0, 6, h); });
   const curbMat = new THREE.MeshStandardMaterial({ map: curbTex, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   shadowy(ribbon(ROAD_HALF, ROAD_HALF + CURB, 2.5, 5, 110, curbMat), false, true);
   shadowy(ribbon(-ROAD_HALF - CURB, -ROAD_HALF, 5, 2.5, 110, curbMat), false, true);
   // barriers: blue/white advertising panels on a concrete foot, both faces, skipping the gap and the tunnel
   const wallTex = canvasTex(512, 64, (g, w, h) => {
-    const panels = [['#1f5fd6', '#ffffff', 'ARENA'], ['#ffffff', '#e2302a', 'KART'], ['#ffcf2a', '#1a1a1a', 'GP'], ['#e2302a', '#ffffff', snow ? 'SNOW' : 'SEASIDE']];
+    const panels = [['#1f5fd6', '#ffffff', 'ARENA'], ['#ffffff', '#e2302a', 'KART'], ['#ffcf2a', '#1a1a1a', 'GP'], ['#e2302a', '#ffffff', { snow: 'SNOW', desert: 'DESERT', city: 'CITY' }[theme] || 'SEASIDE']];
     panels.forEach(([bg, fg, t], i) => { g.fillStyle = bg; g.fillRect(i * 128, 0, 128, h); g.fillStyle = fg; g.font = 'bold 34px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, i * 128 + 64, h / 2 + 2); });
     g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, h - 6, w, 6);
   });
@@ -182,6 +194,7 @@ export function buildCourse(scene, T, { lite = false } = {}) {
   const rockTex = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#7c776e'; g.fillRect(0, 0, w, h); for (let i = 0; i < 2600; i++) { const v = 90 + Math.random() * 60; g.fillStyle = `rgba(${v},${v - 6},${v - 14},0.6)`; g.fillRect(Math.random() * w, Math.random() * h, 3 + Math.random() * 6, 2 + Math.random() * 4); } });
   const rockMat = new THREE.MeshStandardMaterial({ map: rockTex, roughness: 0.95, side: THREE.DoubleSide });
   if (snow) rockMat.color.set(0xcfe2f4);   // an ice cave
+  if (desert) rockMat.color.set(0xe0a46a); // sandstone ruins
   for (const [a, b] of T.tunnels) {
     const segs = 14, pos = [], uv = [], idx = [];
     const n = Math.ceil((b - a) / T.step);
@@ -227,8 +240,10 @@ export function buildCourse(scene, T, { lite = false } = {}) {
       h = -240 + nz2 * 60;
       if (d > 900) h += (land - h) * smooth(900, 2200, d);
     } else h = tz - 6 + (land - (tz - 6)) * smooth(WALL + 40, WALL + 950, d);
-    if (!inf && !gap) h += snow ? (700 + nz * 1400 - h) * smooth(1800, 4200, d) : (-220 - h) * smooth(1700, 2900, d);
+    if (!inf && !gap) h += snow ? (700 + nz * 1400 - h) * smooth(1800, 4200, d) : desert ? (380 + nz * 1000 - h) * smooth(2200, 4600, d) : (-220 - h) * smooth(1700, 2900, d);
     if (snow && inf && !gap) h += nz * 260 * smooth(1400, 3000, d);
+    if (desert && !gap) h += Math.sin(x / 520 + nz * 4) * 40 * smooth(WALL + 200, WALL + 900, d);   // rippling dunes
+    if (city) h = tun ? h : -6;   // the city stands on flat ground
     H[v] = h; D[v] = d; INF[v] = inf ? 1 : 0; GAPV[v] = gap ? 1 : 0;
     pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = h;
   }
@@ -236,7 +251,13 @@ export function buildCourse(scene, T, { lite = false } = {}) {
   for (let gy = 0; gy < GY; gy++) for (let gx = 0; gx < GX; gx++) { const a = gy * (GX + 1) + gx, b = a + 1, c = a + GX + 1, d = c + 1; idx.push(a, b, c, b, d, c); }
   const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); tg.setIndex(idx); tg.computeVertexNormals();
   const nrm = tg.getAttribute('normal');
-  const cGrass = new THREE.Color(snow ? '#f3f7fc' : '#58a83c'), cGrass2 = new THREE.Color(snow ? '#dfe9f5' : '#86c450'), cDry = new THREE.Color(snow ? '#e9eef6' : '#a8b85a'), cSand = new THREE.Color(snow ? '#e8eef6' : '#ecd9a0'), cWet = new THREE.Color(snow ? '#b9cadc' : '#c2a66a'), cRock = new THREE.Color(snow ? '#7d8592' : '#8a8478'), cRock2 = new THREE.Color(snow ? '#5f6772' : '#6f6a60'), cShoulder = new THREE.Color(snow ? '#e4ecf6' : '#62ad45'), tmp = new THREE.Color();
+  const PAL = {
+    seaside: ['#58a83c', '#86c450', '#a8b85a', '#ecd9a0', '#c2a66a', '#8a8478', '#6f6a60', '#62ad45'],
+    snow: ['#f3f7fc', '#dfe9f5', '#e9eef6', '#e8eef6', '#b9cadc', '#7d8592', '#5f6772', '#e4ecf6'],
+    desert: ['#e6c47e', '#d8ae66', '#eed39a', '#e6c47e', '#c9a060', '#b86e44', '#97553a', '#dcb874'],
+    city: ['#55585f', '#4a4d54', '#5d6068', '#55585f', '#55585f', '#55585f', '#55585f', '#6a6d74'],
+  }[theme];
+  const [cGrass, cGrass2, cDry, cSand, cWet, cRock, cRock2, cShoulder] = PAL.map((c) => new THREE.Color(c)), tmp = new THREE.Color();
   for (let v = 0; v < NV; v++) {
     const x = pos[v * 3], y = pos[v * 3 + 1], h = H[v], d = D[v], slope = nrm.getZ(v);
     if (d < WALL + 60 && !GAPV[v]) tmp.copy(cShoulder);
@@ -260,7 +281,7 @@ export function buildCourse(scene, T, { lite = false } = {}) {
 
   // ---- bridges where the course crosses itself: a deck under the road and piers that keep clear of the road below ----
   {
-    const deckM = new THREE.MeshStandardMaterial({ color: snow ? 0xc9d2dc : 0xd6d2c8, roughness: 0.8 });
+    const deckM = new THREE.MeshStandardMaterial({ color: snow ? 0xc9d2dc : city ? 0x7a7e86 : 0xd6d2c8, roughness: 0.8 });
     const ranges = []; let a0 = -1;
     for (let i = 0; i <= N; i++) { const b = i < N && T.bridge[i]; if (b && a0 < 0) a0 = i; if (!b && a0 >= 0) { ranges.push([a0 - 12, i + 12]); a0 = -1; } }
     for (const [i0, i1] of ranges) {
@@ -291,7 +312,7 @@ export function buildCourse(scene, T, { lite = false } = {}) {
   // (the snow course has a frozen lake in the ravine instead: pale, glassy ice that does not ripple)
   const wm = snow ? new THREE.MeshStandardMaterial({ color: 0xbfe2f4, roughness: 0.12, metalness: 0.05, normalMap: waterN, normalScale: new THREE.Vector2(0.08, 0.08) })
     : new THREE.MeshStandardMaterial({ color: 0x1b78b8, roughness: 0.06, metalness: 0.1, normalMap: waterN, normalScale: new THREE.Vector2(0.35, 0.35), transparent: true, opacity: 0.9 });
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(90000, 90000), wm); water.position.set((minX + maxX) / 2, (minY + maxY) / 2, -30); water.receiveShadow = true; scene.add(water);
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(90000, 90000), wm); water.visible = seaside || snow; water.position.set((minX + maxX) / 2, (minY + maxY) / 2, -30); water.receiveShadow = true; scene.add(water);
   if (!snow) anim.push((t) => { waterN.offset.set(t * 0.006, t * 0.004); });
 
   // ---- vegetation and props (instanced) ----
@@ -309,7 +330,7 @@ export function buildCourse(scene, T, { lite = false } = {}) {
   const barkM = new THREE.MeshStandardMaterial({ color: 0x7a5232, roughness: 0.9 });
   const leafM = new THREE.MeshStandardMaterial({ color: 0x4f9a3c, roughness: 0.75, flatShading: true });
   const pineM = new THREE.MeshStandardMaterial({ color: 0x2f6e3e, roughness: 0.8, flatShading: true });
-  const treeSpots = place(lite ? 260 : 520, (x, y, h) => h > 45 && slopeAt(x, y) > 0.8 && offTrack(x, y, 230));
+  const treeSpots = (desert || city) ? [] : place(lite ? 260 : 520, (x, y, h) => h > 45 && slopeAt(x, y) > 0.8 && offTrack(x, y, 230));
   const broad = snow ? [] : treeSpots.filter((s) => s[2] < 360 || s[3] < 0.3), pines = snow ? treeSpots : treeSpots.filter((s) => !(s[2] < 360 || s[3] < 0.3));
   const leafCol = new THREE.Color();
   inst(trunkG, barkM, treeSpots, (r) => 0.8 + r * 0.6);
@@ -324,19 +345,19 @@ export function buildCourse(scene, T, { lite = false } = {}) {
   const palmTrunk = (() => { const parts = []; for (let i = 0; i < 6; i++) parts.push(new THREE.CylinderGeometry(6 - i * 0.5, 7 - i * 0.5, 30, 7).rotateX(Math.PI / 2).translate(i * i * 0.9, 0, 15 + i * 28)); return mergeGeometries(parts); })();
   const palmLeaves = (() => { const parts = []; for (let i = 0; i < 7; i++) { const g = new THREE.PlaneGeometry(110, 26, 4, 1); const p = g.getAttribute('position'); for (let k = 0; k < p.count; k++) { const x = p.getX(k) + 55; p.setXYZ(k, x, p.getY(k) * (1 - x / 140), -0.004 * x * x); } g.rotateZ(i / 7 * Math.PI * 2).translate(30, 0, 182); parts.push(g); } const m = mergeGeometries(parts); m.computeVertexNormals(); return m; })();
   const palmLeafM = new THREE.MeshStandardMaterial({ color: 0x3f9a3a, roughness: 0.7, side: THREE.DoubleSide });
-  const palmSpots = snow ? [] : place(lite ? 50 : 110, (x, y, h) => h > 2 && h < 46 && offTrack(x, y, 200) && slopeAt(x, y) > 0.85);
+  const palmSpots = !seaside ? [] : place(lite ? 50 : 110, (x, y, h) => h > 2 && h < 46 && offTrack(x, y, 200) && slopeAt(x, y) > 0.85);
   inst(palmTrunk, barkM, palmSpots, (r) => 0.85 + r * 0.4); inst(palmLeaves, palmLeafM, palmSpots, (r) => 0.85 + r * 0.4);
   // flowers and bushes near the road
   const flowerG = new THREE.SphereGeometry(7, 6, 4).translate(0, 0, 6);
-  const flowerSpots = snow ? [] : place(lite ? 600 : 1800, (x, y, h) => h > 30 && slopeAt(x, y) > 0.85 && offTrack(x, y, 60) && T.locate(x, y).lat ** 2 < (WALL + 1400) ** 2);
+  const flowerSpots = !seaside ? [] : place(lite ? 600 : 1800, (x, y, h) => h > 30 && slopeAt(x, y) > 0.85 && offTrack(x, y, 60) && T.locate(x, y).lat ** 2 < (WALL + 1400) ** 2);
   const fCols = ['#ffd23a', '#ff6a8a', '#ffffff', '#ff8a2a', '#c86aff'];
   const flowers = inst(flowerG, new THREE.MeshStandardMaterial({ roughness: 0.6 }), flowerSpots, (r) => 0.7 + r * 0.8, (m, i, r) => { leafCol.set(fCols[Math.floor(r * 997) % fCols.length]); m.setColorAt(i, leafCol); });
   flowers.castShadow = false;
   const bushG = new THREE.IcosahedronGeometry(30, 1).scale(1, 1, 0.7).translate(0, 0, 14);
-  inst(bushG, leafM, snow ? [] : place(lite ? 120 : 300, (x, y, h) => h > 30 && offTrack(x, y, 120)), (r) => 0.6 + r * 0.9, (m, i, r) => { leafCol.setHSL(0.27 + r * 0.06, 0.55, 0.3 + r * 0.08); m.setColorAt(i, leafCol); });
+  inst(bushG, leafM, !seaside ? [] : place(lite ? 120 : 300, (x, y, h) => h > 30 && offTrack(x, y, 120)), (r) => 0.6 + r * 0.9, (m, i, r) => { leafCol.setHSL(0.27 + r * 0.06, 0.55, 0.3 + r * 0.08); m.setColorAt(i, leafCol); });
   // rocks: on cliffs and slopes and along the shore
   const rockG = new THREE.DodecahedronGeometry(40, 0).scale(1.3, 1, 0.75);
-  inst(rockG, new THREE.MeshStandardMaterial({ color: 0x8b867c, roughness: 1, flatShading: true }), place(lite ? 120 : 260, (x, y, h) => (slopeAt(x, y) < 0.8 || (h > -40 && h < 10)) && offTrack(x, y, 120)), (r) => 0.5 + r * 1.6);
+  inst(rockG, new THREE.MeshStandardMaterial({ color: desert ? 0xb8754a : 0x8b867c, roughness: 1, flatShading: true }), city ? [] : place(lite ? 120 : 260, (x, y, h) => (slopeAt(x, y) < 0.8 || (h > -40 && h < 10)) && offTrack(x, y, 120)), (r) => 0.5 + r * 1.6);
 
   // ---- track-side dressing ----
   // flags on poles outside the barriers
@@ -369,7 +390,7 @@ export function buildCourse(scene, T, { lite = false } = {}) {
       scene.add(tent); }
   }
   // lighthouse on the east cape
-  if (!snow) {
+  if (seaside) {
     const lx = maxX - M + 1900, ly = (minY + maxY) / 2 - 600, lh = Math.max(0, heightAt(lx, ly));
     const lt = new THREE.Group(); lt.position.set(lx, ly, lh);
     const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.5 }), red = new THREE.MeshStandardMaterial({ color: 0xd8342c, roughness: 0.5 }), lamp = new THREE.MeshBasicMaterial({ color: 0xfff2b0 }), rock = new THREE.MeshStandardMaterial({ color: 0x7d7a72, roughness: 1, flatShading: true });
@@ -381,7 +402,7 @@ export function buildCourse(scene, T, { lite = false } = {}) {
     scene.add(lt);
   }
   // sailing boats on the sea and hot-air balloons in the sky
-  if (!snow) {
+  if (seaside) {
     const boats = [];
     for (let i = 0; i < 6; i++) {
       const b = new THREE.Group();
@@ -405,6 +426,49 @@ export function buildCourse(scene, T, { lite = false } = {}) {
     }
     anim.push((t) => balloons.forEach(([b, z, ph]) => { b.position.z = z + Math.sin(t * 0.3 + ph) * 60; b.rotation.z = t * 0.05 + ph; }));
   }
+  // desert: cacti beside the road, pyramids and red mesas on the horizon
+  if (desert) {
+    const cactus = mergeGeometries([
+      new THREE.CylinderGeometry(9, 11, 120, 8).rotateX(Math.PI / 2).translate(0, 0, 60),
+      new THREE.CylinderGeometry(6, 6, 34, 8).rotateZ(Math.PI / 2).translate(16, 0, 62), new THREE.CylinderGeometry(6, 6, 40, 8).rotateX(Math.PI / 2).translate(30, 0, 82),
+      new THREE.CylinderGeometry(6, 6, 26, 8).rotateZ(Math.PI / 2).translate(-13, 0, 48), new THREE.CylinderGeometry(6, 6, 34, 8).rotateX(Math.PI / 2).translate(-24, 0, 64),
+    ]);
+    inst(cactus, new THREE.MeshStandardMaterial({ color: 0x3f8a3a, roughness: 0.7 }), place(lite ? 120 : 260, (x, y, h) => h > -20 && slopeAt(x, y) > 0.85 && offTrack(x, y, 150)), (r) => 0.7 + r * 0.8);
+    const stone = new THREE.MeshStandardMaterial({ color: 0xe3c58a, roughness: 0.9, flatShading: true });
+    const bx = (minX + maxX) / 2, by = (minY + maxY) / 2;
+    for (const [px, py, sz] of [[bx - 1200, by + 2600, 1400], [bx + 900, by + 3400, 900], [bx - 3000, by + 3800, 700]]) {
+      const pyr = new THREE.Mesh(new THREE.ConeGeometry(sz, sz * 0.95, 4).rotateX(Math.PI / 2).rotateZ(Math.PI / 4), stone);
+      // keep the pyramids clear of the road
+      const l = T.locate(px, py); if (Math.abs(l.lat) < WALL + sz * 0.8) continue;
+      pyr.position.set(px, py, heightAt(px, py) + sz * 0.45); scene.add(shadowy(pyr));
+    }
+  }
+  // city: blocks of tall buildings with lit windows, street lamps along the road
+  if (city) {
+    const winTex = (lit) => canvasTex(128, 256, (g, w, h) => { g.fillStyle = '#1c2230'; g.fillRect(0, 0, w, h); for (let y = 8; y < h; y += 16) for (let x = 6; x < w; x += 14) { const on = Math.random() < lit; g.fillStyle = on ? ['#ffe7a8', '#ffd27a', '#bfe6ff'][Math.floor(Math.random() * 3)] : '#2a3244'; g.fillRect(x, y, 8, 10); } });
+    const kinds = [[300, 300, 900], [400, 260, 1400], [260, 260, 600], [500, 400, 1900], [320, 320, 1100]];
+    const spots = place(lite ? 140 : 320, (x, y, h) => { const l = T.locate(x, y); return Math.abs(l.lat) > WALL + 320; }, 20000);
+    kinds.forEach(([w, d2, h2], k) => {
+      const tex = winTex(0.45); tex.repeat.set(Math.max(1, Math.round(w / 90)), Math.max(1, Math.round(h2 / 180)));
+      const m = new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.9, roughness: 0.6 });
+      const roof = new THREE.MeshStandardMaterial({ color: 0x2a2f3a, roughness: 0.8 });
+      const g = new THREE.BoxGeometry(w, d2, h2).translate(0, 0, h2 / 2);
+      const mine = spots.filter((_, i) => i % kinds.length === k);
+      const im = new THREE.InstancedMesh(g, [m, m, m, m, roof, roof], mine.length);
+      const mt = new THREE.Matrix4(), q = new THREE.Quaternion(), zA = new THREE.Vector3(0, 0, 1);
+      // the box must stay off the road: shrink it to the free space, turn it square to the nearest road
+      mine.forEach(([x, y, hh, r], i) => { const l = T.locate(x, y); const room = Math.abs(l.lat) - WALL - 120; const sc = Math.min(1, room / (Math.max(w, d2) * 0.75)); q.setFromAxisAngle(zA, l.yaw); mt.compose(new THREE.Vector3(x, y, -6), q, new THREE.Vector3(sc, sc, 0.6 + r * 0.8)); im.setMatrixAt(i, mt); });
+      im.castShadow = true; im.receiveShadow = true; scene.add(im);
+    });
+    // street lamps: a pole and a glowing lamp every so often on both sides
+    const poleG = new THREE.CylinderGeometry(3, 4, 220, 6).rotateX(Math.PI / 2).translate(0, 0, 110);
+    const lampM = new THREE.MeshBasicMaterial({ color: 0xffe2a0 }); lampM.color.multiplyScalar(3);
+    const lamps = [], poles = [];
+    for (let sl = 200, k = 0; sl < T.length; sl += 420, k++) for (const side of [1, -1]) { const p = T.point(sl, side * (WALL + 30)); poles.push([p[0], p[1], p[2], 0]); lamps.push([p[0] - T.tan[T.idxAt(sl) * 2 + 1] * side * -40, p[1] + T.tan[T.idxAt(sl) * 2] * side * -40, p[2] + 212, 0]); }
+    inst(poleG, new THREE.MeshStandardMaterial({ color: 0x3a3f48, metalness: 0.6, roughness: 0.4 }), poles);
+    const lm = inst(new THREE.SphereGeometry(12, 10, 8), lampM, lamps); lm.castShadow = false;
+  }
+
   // falling snow: a box of flakes that travels with the camera
   let snowfall = null;
   if (snow) {

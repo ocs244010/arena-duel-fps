@@ -18,7 +18,7 @@ const DT = 1 / 120;
 const INTRO = 3.2;          // seconds of course fly-by before the countdown (any key skips it)
 export const RACE_KEYS = [
   ['アクセル', 'W / ↑'], ['ブレーキ・バック', 'S / ↓'], ['ハンドル', 'A D / ← →'],
-  ['ドリフト（ジャンプ台ではトリック）', 'SHIFT / SPACE'], ['アイテムを前に投げる', '左クリック'], ['アイテムを後ろに投げる', '右クリック'],
+  ['ドリフト', 'SHIFT'], ['ジャンプ（ジャンプ台で飛んだときはジャンプアクション）', 'SPACE'], ['アイテムを前に投げる', '左クリック'], ['アイテムを後ろに投げる', '右クリック'],
   ['アイテムを後ろに持つ（後ろからの攻撃を1回防ぐ）', 'クリック長押し → 離すとその向き、もう片方をクリックでそちらへ投げる'], ['ポーズ', 'Esc'],
 ];
 const hexCss = (h) => '#' + h.toString(16).padStart(6, '0');
@@ -33,16 +33,21 @@ function drawItemIcon(ctx, item, S) {
     ctx.strokeStyle = dark; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(-14, -20); ctx.lineTo(-6, 0); ctx.moveTo(14, -20); ctx.lineTo(6, 0); ctx.moveTo(-6, -24); ctx.lineTo(6, -24); ctx.stroke();
   };
   const flame = (x, y, s) => { ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.fillStyle = '#ff7a1a'; ctx.beginPath(); ctx.moveTo(-26, 18); ctx.quadraticCurveTo(-30, -16, 0, -36); ctx.quadraticCurveTo(30, -16, 26, 18); ctx.quadraticCurveTo(0, 32, -26, 18); ctx.fill(); ctx.fillStyle = '#ffd34a'; ctx.beginPath(); ctx.moveTo(-14, 16); ctx.quadraticCurveTo(-14, -6, 0, -18); ctx.quadraticCurveTo(14, -6, 14, 16); ctx.quadraticCurveTo(0, 24, -14, 16); ctx.fill(); ctx.restore(); };
-  if (item === 'dash') flame(0, 2, 1.15);
-  else if (item === 'dash3') { flame(-22, 10, 0.62); flame(22, 10, 0.62); flame(0, -14, 0.62); }
+  // a mushroom: red cap with white spots, cream stem
+  function shroom(x, y, s) { ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.fillStyle = '#f4e6c4'; ctx.strokeStyle = '#8a6a3a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-16, 28); ctx.quadraticCurveTo(0, 34, 16, 28); ctx.lineTo(14, 0); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#e8352f'; ctx.strokeStyle = '#7a1410'; ctx.beginPath(); ctx.moveTo(-36, 4); ctx.bezierCurveTo(-38, -40, 38, -40, 36, 4); ctx.quadraticCurveTo(0, 12, -36, 4); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#fff'; for (const [cx, cy, r] of [[0, -20, 9], [-22, -6, 7], [22, -6, 7]]) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill(); } ctx.restore(); }
+  if (item === 'dash') shroom(0, 0, 1.15);
+  else if (item === 'dash3') { shroom(-22, 14, 0.62); shroom(22, 14, 0.62); shroom(0, -16, 0.62); }
   else if (item === 'banana') { ctx.fillStyle = '#ffd83a'; ctx.strokeStyle = '#8a6a10'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-34, -12); ctx.quadraticCurveTo(-10, 40, 34, -10); ctx.quadraticCurveTo(4, 18, -34, -12); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#6b4a12'; ctx.fillRect(30, -18, 8, 10); }
   else if (item === 'green') shell('#2fbf4a', '#13702a');
   else if (item === 'red') shell('#e8352f', '#8a1410');
+  else if (item === 'blue') shell('#2f6bff', '#123a9a');
+  else if (item === 'thunder') { ctx.fillStyle = '#ffe23a'; ctx.strokeStyle = '#a07800'; ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.beginPath(); for (const [x, y] of [[8, -42], [-22, 6], [-2, 6], [-12, 42], [24, -10], [4, -10], [16, -42]]) ctx.lineTo(x, y); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+  else if (item === 'rocket') { ctx.rotate(-Math.PI / 4); ctx.fillStyle = '#e8352f'; for (const s of [1, -1]) { ctx.beginPath(); ctx.moveTo(-18, 14 * s); ctx.lineTo(-36, 30 * s); ctx.lineTo(-36, 10 * s); ctx.closePath(); ctx.fill(); } ctx.fillStyle = '#eef0f4'; ctx.strokeStyle = '#7a8090'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-34, -15); ctx.lineTo(14, -15); ctx.quadraticCurveTo(40, -10, 44, 0); ctx.quadraticCurveTo(40, 10, 14, 15); ctx.lineTo(-34, 15); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#e8352f'; ctx.beginPath(); ctx.moveTo(22, -13); ctx.quadraticCurveTo(40, -9, 44, 0); ctx.quadraticCurveTo(40, 9, 22, 13); ctx.closePath(); ctx.fill(); ctx.fillStyle = '#3a8ad8'; ctx.beginPath(); ctx.arc(2, 0, 7, 0, 7); ctx.fill(); ctx.fillStyle = '#ff9a2a'; ctx.beginPath(); ctx.moveTo(-34, -9); ctx.lineTo(-48, 0); ctx.lineTo(-34, 9); ctx.fill(); }
   else if (item === 'star') { ctx.fillStyle = '#ffd400'; ctx.strokeStyle = '#a07800'; ctx.lineWidth = 3; ctx.beginPath(); for (let i = 0; i < 10; i++) { const r = i % 2 ? 16 : 38, a = -Math.PI / 2 + i * Math.PI / 5; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); } ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#222'; ctx.fillRect(-9, -8, 5, 12); ctx.fillRect(4, -8, 5, 12); }
   else if (item === 'coin') { for (const [x, y] of [[-14, 8], [14, -6]]) { ctx.fillStyle = '#ffc21a'; ctx.strokeStyle = '#a06a00'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(x, y, 24, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#a06a00'; ctx.fillRect(x - 4, y - 13, 8, 26); } }
   ctx.restore();
 }
-const ICON_ORDER = ['dash', 'banana', 'green', 'red', 'star', 'coin', 'dash3'];
+const ICON_ORDER = ['dash', 'banana', 'green', 'red', 'star', 'coin', 'blue', 'dash3', 'thunder', 'rocket'];
 
 // ===================================================================================================
 // opts: { course, skill, name, color (PLAYER_COLORS index), skin, vol, lite, onExit() }
@@ -59,6 +64,7 @@ export function startRace(opts) {
       <div class="rc-place"><b></b><span></span></div>
       <canvas class="rc-map" width="220" height="220"></canvas>
       <div class="rc-center"></div>
+      <div class="rc-flash"></div>
       <div class="rc-intro"><small>コース</small><b></b><span>何かキーを押すとスキップ</span></div>
       <div class="rc-help">${RACE_KEYS.map(([a, k]) => `<span><b>${k}</b> ${a}</span>`).join('')}</div>
     </div>
@@ -75,16 +81,23 @@ export function startRace(opts) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lite ? 1 : 1.5));
   const scene = new THREE.Scene();
   const theme = T.def.theme || 'seaside';
-  scene.fog = theme === 'snow' ? new THREE.Fog(0xdbe6f1, 3500, 16000) : new THREE.Fog(0xc6e2f6, 5000, 22000);
+  // per course: fog, sky light, sun (the moon in the city), how much the sky reflects
+  const LOOK = {
+    seaside: { fog: [0xc6e2f6, 5000, 22000], hemi: [0xdcefff, 0x6a7a4a, 0.9], sun: [0xfff1d8, 2.6], env: 0.55 },
+    snow: { fog: [0xdbe6f1, 3500, 16000], hemi: [0xdcefff, 0x6a7a4a, 0.9], sun: [0xfff1d8, 2.6], env: 0.55 },
+    desert: { fog: [0xead8b4, 5000, 21000], hemi: [0xfff0d8, 0x9a7a4a, 0.9], sun: [0xffe6c0, 2.9], env: 0.5 },
+    city: { fog: [0x0c1224, 3000, 15000], hemi: [0x5a6a9a, 0x1a1c24, 0.75], sun: [0xaec4ff, 1.1], env: 0.25 },
+  }[theme] || null;
+  scene.fog = new THREE.Fog(...LOOK.fog);
   // sky dome + image-based light from it (reflections on karts, coins, the sea)
   const sky = makeSky(theme); scene.add(sky);
   {
     const skyScene = new THREE.Scene(); const sky2 = makeSky(theme); skyScene.add(sky2);
     const pmrem = new THREE.PMREMGenerator(renderer); scene.environment = pmrem.fromScene(skyScene, 0, 1, 40000).texture; pmrem.dispose();
-    scene.environmentIntensity = 0.55;
+    scene.environmentIntensity = LOOK.env;
   }
-  scene.add(new THREE.HemisphereLight(0xdcefff, 0x6a7a4a, 0.9));
-  const sun = new THREE.DirectionalLight(0xfff1d8, 2.6);
+  scene.add(new THREE.HemisphereLight(...LOOK.hemi));
+  const sun = new THREE.DirectionalLight(...LOOK.sun);
   sun.castShadow = true; sun.shadow.mapSize.set(lite ? 1024 : 2048, lite ? 1024 : 2048);
   Object.assign(sun.shadow.camera, { left: -1100, right: 1100, top: 1100, bottom: -1100, near: 10, far: 9000 });
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 1.5;
@@ -119,7 +132,7 @@ export function startRace(opts) {
   const newBox = makeItemBoxMesh();
   const nameTag = (text) => { const t = canvasTex(256, 64, (g, w, h) => { g.font = 'bold 36px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,0.75)'; g.strokeText(text, w / 2, h / 2); g.fillStyle = '#fff'; g.fillText(text, w / 2, h / 2); }, false); const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false, transparent: true, sizeAttenuation: false })); s.scale.set(0.11, 0.0275, 1); return s; };   // same size on screen however near the kart is
 
-  let st, views = [], objMeshes = new Map(), boxMeshes = [], coinMeshes = [], introT = 0, shake = 0, finishCamT = 0;
+  let st, views = [], objMeshes = new Map(), boxMeshes = [], coinMeshes = [], introT = 0, shake = 0, finishCamT = 0, flashA = 0;
   function setup() {
     for (const v of views) { scene.remove(v.g, v.shadow, v.tag); if (v.held) scene.remove(v.held); }
     for (const m of objMeshes.values()) scene.remove(m); objMeshes.clear();
@@ -137,7 +150,7 @@ export function startRace(opts) {
   }
 
   // ---- input ----
-  const keys = new Set(); let itemPress = false, itemRelease = false, itemHeld = false, itemDir = 1, mouseBtn = -1, ignoreUp = -1, driftPress = false;
+  const keys = new Set(); let itemPress = false, itemRelease = false, itemHeld = false, itemDir = 1, mouseBtn = -1, ignoreUp = -1, jumpPress = false;
   const DRIVE_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space']);
   const onKey = (e) => {
     if (e.type === 'keydown') {
@@ -145,7 +158,7 @@ export function startRace(opts) {
       if (e.code === 'Escape') { e.preventDefault(); if (!resultsShown) togglePause(); return; }
       if (DRIVE_CODES.has(e.code)) e.preventDefault();
       if (e.repeat) return;
-      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'Space') driftPress = true;
+      if (e.code === 'Space') jumpPress = true;
       keys.add(e.code);
     } else keys.delete(e.code);
   };
@@ -167,8 +180,8 @@ export function startRace(opts) {
   window.addEventListener('keydown', onKey); window.addEventListener('keyup', onKey); canvas.addEventListener('mousedown', onMouse); window.addEventListener('mouseup', onMouse); root.addEventListener('contextmenu', noMenu); window.addEventListener('blur', onBlur);
   const has = (...c) => c.some((x) => keys.has(x));
   const readInput = () => {
-    const inp = { throttle: has('KeyW', 'ArrowUp'), brake: has('KeyS', 'ArrowDown'), steer: (has('KeyA', 'ArrowLeft') ? 1 : 0) - (has('KeyD', 'ArrowRight') ? 1 : 0), drift: has('ShiftLeft', 'ShiftRight', 'Space'), itemPress, itemRelease, itemHeld, itemDir, trick: driftPress };
-    itemPress = false; itemRelease = false; driftPress = false; return inp;
+    const inp = { throttle: has('KeyW', 'ArrowUp'), brake: has('KeyS', 'ArrowDown'), steer: (has('KeyA', 'ArrowLeft') ? 1 : 0) - (has('KeyD', 'ArrowRight') ? 1 : 0), drift: has('ShiftLeft', 'ShiftRight'), jump: jumpPress, itemPress, itemRelease, itemHeld, itemDir, trick: jumpPress };
+    itemPress = false; itemRelease = false; jumpPress = false; return inp;
   };
 
   // ---- audio: a two-voice engine, tyre squeal while drifting, and synthesized effects ----
@@ -190,6 +203,7 @@ export function startRace(opts) {
   const noise = (dur, vol = 0.25, hp = 400, lpf = 12000) => { if (!ac) return; const n = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n); const s = ac.createBufferSource(); s.buffer = b; const f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = hp; const f2 = ac.createBiquadFilter(); f2.type = 'lowpass'; f2.frequency.value = lpf; const g = ac.createGain(); g.gain.value = vol; s.connect(f); f.connect(f2); f2.connect(g); g.connect(eng.master); s.start(); };
 
   // ---- HUD ----
+  const flashEl = $('.rc-flash');
   const itemCanvas = $('.rc-item canvas'), ictx = itemCanvas.getContext('2d');
   const mapCanvas = $('.rc-map'), mctx = mapCanvas.getContext('2d');
   const speedCanvas = $('.rc-speed'), sctx = speedCanvas.getContext('2d');
@@ -287,6 +301,8 @@ export function startRace(opts) {
       else if (e.type === 'trick') { if (mine) beep(700, 0.15, 'triangle', 0.14, 500); fx.burst(k.x, k.y, k.z + 30, [0xffffff, 0x9fe0ff], 14, 220); }
       else if (e.type === 'bump' && (e.a === playerSlot || e.b === playerSlot) && Math.random() < 0.15) noise(0.08, 0.1, 200, 2000);
       else if (e.type === 'block') { fx.burst(e.x, e.y, e.z + 14, [0xffffff, 0x9fe0ff, 0xffd23a], 18, 260); if (mine) beep(880, 0.12, 'square', 0.14, -200); }
+      else if (e.type === 'thunder') { flashA = 0.85; noise(0.9, 0.35, 60, 2200); beep(110, 0.6, 'sawtooth', 0.12, -40); }
+      else if (e.type === 'blueBoom') { fx.burst(e.x, e.y, e.z + 30, [0x2f6bff, 0x9fd0ff, 0xffffff], 60, 600); const pk = st.karts[playerSlot], near = Math.hypot(e.x - pk.x, e.y - pk.y); if (near < 2500) { noise(0.8, 0.35 * (1 - near / 2500), 50, 1800); shake = Math.max(shake, 1.2 * (1 - near / 2500)); } }
       else if (e.type === 'clash') fx.burst(e.x, e.y, e.z + 10, [0xffffff, 0xffd23a], 14);
     }
     st.events.length = 0;
@@ -336,8 +352,11 @@ export function startRace(opts) {
       // glider wing opens in the air after the blue ramp
       const ws = v.wing.scale.x, wt = k.glide ? 1 : 0.01; const ns = ws + (wt - ws) * Math.min(1, dt * 6); v.wing.scale.setScalar(ns); v.wing.visible = ns > 0.05;
       const gz = T.inGap(k.s) ? -200 : T.locate(k.x, k.y, k.idx).z; v.shadow.position.set(k.x, k.y, gz + 3); v.shadow.rotation.z = k.yaw; v.shadow.visible = !T.inGap(k.s); v.shadow.material.opacity = Math.max(0.05, 0.32 - (k.z - gz) / 400);
-      const boosting = k.boostT > 0 || k.starT > 0;
-      for (const f of v.flames) { f.visible = boosting; if (boosting) { const s = 18 + Math.random() * 16; f.scale.set(s * 1.6, s, 1); f.material.color.setHex(k.starT > 0 ? 0xffe066 : 0xff7a1a); } }
+      // shrunk by the thunder; the rocket around the kart
+      const sc = v.g.scale.x + ((k.shrinkT > 0 ? 0.55 : 1) - v.g.scale.x) * Math.min(1, dt * 8); v.g.scale.setScalar(sc); v.shadow.scale.set(1.2 * sc, 0.8 * sc, 1);
+      const rk = k.rocketT > 0; v.rocket.visible = rk; v.drv.root.visible = !rk;
+      const boosting = k.boostT > 0 || k.starT > 0 || rk;
+      for (const f of v.flames) { f.visible = boosting; f.position.x = rk ? -74 : -46; if (boosting) { const s = (18 + Math.random() * 16) * (rk ? 2 : 1); f.scale.set(s * 1.6, s, 1); f.material.color.setHex(k.starT > 0 ? 0xffe066 : 0xff7a1a); } }
       const cy = Math.cos(k.yaw), sy = Math.sin(k.yaw);
       const rear = (side) => [k.x - cy * 34 - sy * 22 * side, k.y - sy * 34 + cy * 22 * side, k.z + 4];
       if (!paused && !k.air) {
@@ -387,6 +406,7 @@ export function startRace(opts) {
       const ground = course.heightAt(want.x, want.y); if (want.z < ground + 30) want.z = ground + 30;
       if (!camPos) camPos = want.clone(); else camPos.lerp(want, Math.min(1, dt * (finishCamT > 0 ? 3 : 10)));
       camera.position.copy(camPos);
+      if (flashA > 0 || flashEl.style.opacity !== '0') { flashA = Math.max(0, flashA - dt * 2.2); flashEl.style.opacity = flashA.toFixed(3); }
       if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake * 10; camera.position.y += (Math.random() - 0.5) * shake * 10; camera.position.z += (Math.random() - 0.5) * shake * 8; shake = Math.max(0, shake - dt * 2.5); }
       look.set(me.x + Math.cos(camYaw) * 100, me.y + Math.sin(camYaw) * 100, me.z + 32);
       camera.lookAt(look);

@@ -56,13 +56,22 @@ export function makeKart(scene, color, paint, id) {
   const wingM = new THREE.Mesh(wingGeo, new THREE.MeshStandardMaterial({ map: wingTex, side: THREE.DoubleSide, roughness: 0.6 })); wingM.castShadow = true; wing.add(wingM);
   for (const y of [40, -40]) { const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 44, 4), dark); strut.position.set(-6, y * 0.5, -20); strut.rotation.x = -Math.sign(y) * 0.9; wing.add(strut); }
   wing.scale.setScalar(0.01); wing.visible = false;
+  // the rocket (item): a shell around the whole kart, shown while it drives itself
+  const rocket = new THREE.Group(); rocket.position.set(0, 0, 28); rocket.visible = false; chassis.add(rocket);
+  const rw = new THREE.MeshPhysicalMaterial({ color: 0xeef0f4, roughness: 0.3, metalness: 0.4, clearcoat: 1 }), rrd = new THREE.MeshPhysicalMaterial({ color: 0xe8352f, roughness: 0.35, clearcoat: 1 });
+  const rpart = (geo, m, x, y, z) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; rocket.add(o); return o; };
+  rpart(new THREE.CylinderGeometry(36, 36, 100, 28).rotateZ(Math.PI / 2), rw, -6, 0, 0);
+  rpart(new THREE.ConeGeometry(36, 52, 28).rotateZ(-Math.PI / 2), rrd, 70, 0, 0);
+  rpart(new THREE.CylinderGeometry(24, 30, 12, 20).rotateZ(Math.PI / 2), dark, -62, 0, 0);
+  for (const [y, z, w, h] of [[0, 44, 4, 26], [0, -44, 4, 26], [44, 0, 26, 4], [-44, 0, 26, 4]]) rpart(new THREE.BoxGeometry(34, w, h), rrd, -40, y, z);
+  rpart(new THREE.SphereGeometry(11, 16, 10), new THREE.MeshPhysicalMaterial({ color: 0x3a8ad8, roughness: 0.1, clearcoat: 1 }), 26, 0, 30).scale.set(1, 1, 0.5);
   // contact shadow, boost flames
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(40, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }));
   shadow.scale.set(1.2, 0.8, 1); scene.add(shadow);
   const flameM = new THREE.SpriteMaterial({ map: glowTex, color: 0xff8a2a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
   const flames = [7, -7].map((y) => { const f = new THREE.Sprite(flameM.clone()); f.position.set(-46, y, 19); f.scale.set(24, 16, 1); f.visible = false; chassis.add(f); return f; });
   scene.add(g);
-  return { g, chassis, body, wheels, wheelS, drv, shadow, flames, wing, baseColor: new THREE.Color(color), bounce: 0, bounceV: 0 };
+  return { g, chassis, body, wheels, wheelS, drv, shadow, flames, wing, rocket, baseColor: new THREE.Color(color), bounce: 0, bounceV: 0 };
 }
 
 export function makeObjMesh(type) {
@@ -71,7 +80,7 @@ export function makeObjMesh(type) {
     const m = new THREE.Mesh(new THREE.TorusGeometry(14, 5, 8, 16, Math.PI * 1.1), new THREE.MeshStandardMaterial({ color: 0xffd83a, roughness: 0.4 }));
     m.rotation.x = Math.PI / 2; m.position.z = 6; m.castShadow = true; g.add(m);
   } else {
-    const c = type === 'red' ? 0xe8352f : 0x2fbf4a;
+    const c = type === 'red' ? 0xe8352f : type === 'blue' ? 0x2f6bff : 0x2fbf4a;
     const sh = new THREE.Mesh(new THREE.SphereGeometry(15, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2), new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.25, clearcoat: 1 }));
     sh.position.z = 6; sh.castShadow = true; g.add(sh);
     const rim = new THREE.Mesh(new THREE.TorusGeometry(15, 3.4, 8, 20), new THREE.MeshStandardMaterial({ color: 0xf6f0dc, roughness: 0.5 })); rim.position.z = 6; g.add(rim);
