@@ -40,6 +40,8 @@ export function buildTrack(def) {
     for (let c = 0; c < 3; c++) pos[i * 3 + c] = a[c] + (b[c] - a[c]) * f;
     if (pos[i * 3 + 2] < 0) pos[i * 3 + 2] = 0;   // the spline dips a little between flat points: keep the road above the sea
   }
+  // humps in the road (def.bumps: [at, length, height]): taken fast, the kart takes off over the top
+  for (const [f, bl, bh] of def.bumps || []) { const c = f * (open ? total - (def.runIn || 1500) - (def.runOut || 1500) : total) + (open ? def.runIn || 1500 : 0); for (let i = 0; i < N; i++) { const x = i * step - (c - bl / 2); if (x > 0 && x < bl) pos[i * 3 + 2] += bh * Math.sin(Math.PI * x / bl) ** 2; } }
   // sample index helpers: a loop wraps round, an open road stops at its ends
   const wrapI = open ? (i) => Math.min(N - 1, Math.max(0, i)) : (i) => ((i % N) + N) % N;
   // fractional sample position of race distance s
@@ -59,7 +61,8 @@ export function buildTrack(def) {
   // road width: a scale per sample (1 = normal). Wider and narrower stretches, and splits: a stretch twice as wide
   // with an island down the middle, so the road divides into two lanes and joins again (like Mario Kart's forks).
   // Lateral offsets (point / locate) are in "normal-width units": everything laid out across the road scales with it.
-  const W = new Float32Array(N).fill(1), ISL = new Float32Array(N);
+  // (def.baseWidth: the course's own road width, as a scale of the normal one - a narrow town street, say)
+  const base = def.baseWidth || 1, W = new Float32Array(N).fill(base), ISL = new Float32Array(N);
   const ramp = (x, a, b) => Math.min(1, Math.max(0, (x - a) / (b - a)));
   const spans = [...(def.widths || []).map(([f0, f1, k]) => [f0, f1, k, false]), ...(def.splits || []).map(([f0, f1]) => [f0, f1, 2.0, true])];
   for (const [f0, f1, k, split] of spans) {
@@ -67,10 +70,40 @@ export function buildTrack(def) {
     for (let i = 0; i < N; i++) {
       const sx = i * step - off; if (sx < s0 || sx > s1) continue;
       const t = Math.min(ramp(sx, s0, s0 + ease), 1 - ramp(sx, s1 - ease, s1)), sm = t * t * (3 - 2 * t);
-      W[i] = 1 + (k - 1) * sm;
+      W[i] = base * (1 + (k - 1) * sm);
       // the island grows in once the road is wide enough, a pointed nose at each end
       if (split) { const u = (sx - s0) / (s1 - s0), nose = Math.min(ramp(u, 0.18, 0.32), 1 - ramp(u, 0.68, 0.82)); ISL[i] = 85 * Math.sin(nose * Math.PI / 2); }
     }
+  }
+  // banked bends (def.banks: [from, to, amount]): the road tilts in towards the inside of the bend - BANK is the
+  // height change per unit across the road (+ = the left side higher)
+  const BANK = new Float32Array(N);
+  for (const [f0, f1, amt] of def.banks || []) {
+    const s0 = f0 * LEN, s1 = f1 * LEN, ease = Math.min(500, (s1 - s0) * 0.3); let cs = 0;
+    for (let i = 0; i < N; i++) { const sx = i * step - off; if (sx >= s0 && sx <= s1) cs += curv[i]; }
+    const sg = cs > 0 ? -1 : 1;   // turning left: the inside (left) lower
+    for (let i = 0; i < N; i++) { const sx = i * step - off; if (sx < s0 || sx > s1) continue; const t = Math.min(ramp(sx, s0, s0 + ease), 1 - ramp(sx, s1 - ease, s1)); BANK[i] = sg * amt * t * t * (3 - 2 * t); }
+  }
+  // the road's rise (SLOPE, dz per unit along it) and how sharply that changes (VC: < 0 over a crest)
+  const SLOPE = new Float32Array(N), VC = new Float32Array(N);
+  for (let i = 0; i < N; i++) { const a = wrapI(i - 4), b = wrapI(i + 4), za = pos[a * 3 + 2], zb = pos[b * 3 + 2], z0 = pos[i * 3 + 2], h = 4 * step; if (a === i || b === i) continue; SLOPE[i] = (zb - za) / (2 * h); VC[i] = (zb - 2 * z0 + za) / (h * h); }
+  // where the barrier stands (WL, normal-width units): WALL, unless the course opens out (def.field: snow fields or
+  // grass beside the road you can drive over - slowly - out to that distance; def.walls: [from, to, distance] to keep
+  // it close in places, a town street). Never so far that it reaches another stretch of the course.
+  const WL = new Float32Array(N).fill(WALL);
+  if (def.field) {
+    for (let i = 0; i < N; i++) WL[i] = def.field;
+    for (const [f0, f1, dw] of def.walls || []) { const s0 = f0 * LEN, s1 = f1 * LEN, ease = 400; for (let i = 0; i < N; i++) { const sx = i * step - off; if (sx < s0 - ease || sx > s1 + ease) continue; const t = Math.min(ramp(sx, s0 - ease, s0), 1 - ramp(sx, s1, s1 + ease)); WL[i] = WL[i] + (dw - WL[i]) * t; } }
+    // not past half way to the nearest other part of the course, nor past the middle of a tight bend
+    const far = Math.ceil(3200 / step);
+    for (let i = 0; i < N; i += 2) {
+      let bd = Infinity; for (let j = 0; j < N; j += 3) { const along = open ? Math.abs(i - j) : Math.min(Math.abs(i - j), N - Math.abs(i - j)); if (along < far) continue; const d = (pos[i * 3] - pos[j * 3]) ** 2 + (pos[i * 3 + 1] - pos[j * 3 + 1]) ** 2; if (d < bd) bd = d; }
+      const lim = Math.min((Math.sqrt(bd) / 2 - 140), Math.abs(curv[i]) > 1e-6 ? 0.8 / Math.abs(curv[i]) : Infinity) / W[i];
+      WL[i] = Math.max(WALL, Math.min(WL[i], lim));
+      if (i + 1 < N) WL[i + 1] = WL[i];
+    }
+    // smooth it along the road
+    for (let pass = 0; pass < 3; pass++) { const c = WL.slice(); for (let i = 0; i < N; i++) { let m = Infinity; for (let o = -12; o <= 12; o++) m = Math.min(m, c[wrapI(i + o)]); WL[i] = m; } }
   }
   // a grid of the samples for finding the nearest one quickly (rings of cells outwards until nothing nearer can be left)
   const GC = 1200, cells = new Map(), key = (ix, iy) => ix * 100003 + iy;
@@ -88,11 +121,12 @@ export function buildTrack(def) {
     return bd < Infinity ? best : -1;
   };
   const T = {
-    def, title: def.title, nearestSample, N, step, length: LEN, pos, tan, curv, yaw, W, ISL, open,
+    def, title: def.title, nearestSample, N, step, length: LEN, pos, tan, curv, yaw, W, ISL, BANK, SLOPE, VC, WL, open,
     // the road's own ends in race distance (a loop: one lap from 0), and how many samples the ribbons along it take
     s0: -off, sEnd: open ? total - off : total, nRib: open ? N - 1 : N,
     // road width scale and island half-width (normal-width units) at lap distance s
     wsAt(s) { const f = fAt(s), i = Math.floor(f) % N, k = f - Math.floor(f); return W[i] + (W[wrapI(i + 1)] - W[i]) * k; },
+    wallAt(s) { const f = fAt(s), i = Math.floor(f) % N, k = f - Math.floor(f); return WL[i] + (WL[wrapI(i + 1)] - WL[i]) * k; },
     islandAt(s) { const f = fAt(s), i = Math.floor(f) % N, k = f - Math.floor(f); return ISL[i] + (ISL[wrapI(i + 1)] - ISL[i]) * k; },
     at(i) { i = wrapI(i); return [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]; },
     idxAt(s) { return Math.floor(fAt(s)) % N; },
@@ -102,8 +136,8 @@ export function buildTrack(def) {
       const f = fAt(s), i = Math.floor(f) % N, k = f - Math.floor(f), i2 = wrapI(i + 1);
       const ex = open ? s + off - f * step : 0;
       const x = pos[i * 3] + (pos[i2 * 3] - pos[i * 3]) * k + tan[i * 2] * ex, y = pos[i * 3 + 1] + (pos[i2 * 3 + 1] - pos[i * 3 + 1]) * k + tan[i * 2 + 1] * ex, z = pos[i * 3 + 2] + (pos[i2 * 3 + 2] - pos[i * 3 + 2]) * k;
-      const w = W[i] + (W[i2] - W[i]) * k, L = lat * w;
-      return [x - tan[i * 2 + 1] * L, y + tan[i * 2] * L, z];
+      const w = W[i] + (W[i2] - W[i]) * k, L = lat * w, b = BANK[i] + (BANK[i2] - BANK[i]) * k;
+      return [x - tan[i * 2 + 1] * L, y + tan[i * 2] * L, z + L * b];
     },
     // nearest centreline spot to (x, y), searching around a hint index: { idx, s, lat, z, yaw }
     locate(x, y, hint = -1, win = 48) {
@@ -114,7 +148,7 @@ export function buildTrack(def) {
       const rx = x - pos[i * 3], ry = y - pos[i * 3 + 1];
       const along = rx * tx + ry * ty, lat = (-rx * ty + ry * tx) / W[i];
       const i2 = wrapI(along >= 0 ? i + 1 : i - 1), k = i2 === i ? 0 : Math.min(1, Math.abs(along) / step);
-      const z = pos[i * 3 + 2] + (pos[i2 * 3 + 2] - pos[i * 3 + 2]) * k;
+      const z = pos[i * 3 + 2] + (pos[i2 * 3 + 2] - pos[i * 3 + 2]) * k + lat * W[i] * (BANK[i] + (BANK[i2] - BANK[i]) * k);
       let s = i * step + along - off; if (!open) { if (s < 0) s += total; if (s >= total) s -= total; }
       return { idx: i, s, lat, z, yaw: yaw[i] };
     },
@@ -163,9 +197,9 @@ export function buildTrack(def) {
     const l1 = T.locate(d.from[0], d.from[1]), l2 = T.locate(d.to[0], d.to[1]);
     const sideOf = (l, tx, ty) => { const i = l.idx; return Math.sign(-(tx - pos[i * 3]) * tan[i * 2 + 1] + (ty - pos[i * 3 + 1]) * tan[i * 2]) || 1; };
     const side1 = sideOf(l1, d.to[0], d.to[1]), side2 = sideOf(l2, d.from[0], d.from[1]);
-    const a = T.point(l1.s, side1 * WALL), b = T.point(l2.s, side2 * WALL);
+    const a = T.point(l1.s, side1 * WL[l1.idx]), b = T.point(l2.s, side2 * WL[l2.idx]);
     const chord = Math.hypot(b[0] - a[0], b[1] - a[1]), cx = (b[0] - a[0]) / chord, cy = (b[1] - a[1]) / chord;
-    const clear = (x, y) => Math.abs(T.locate(x, y).lat) > WALL + 120;
+    const clear = (x, y) => { const l = T.locate(x, y); return Math.abs(l.lat) > WL[l.idx] + 120; };
     // which way is away from the road (for bends)
     const mid = (o) => [a[0] + (b[0] - a[0]) / 2 - cy * o, a[1] + (b[1] - a[1]) / 2 + cx * o];
     const away = Math.abs(T.locate(...mid(150)).lat) > Math.abs(T.locate(...mid(-150)).lat) ? 1 : -1;
@@ -278,7 +312,7 @@ export function buildTrack(def) {
   // its half-width at u (narrow along a ledge)
   T.scHalf = (sc, u) => (sc.ledge && u > sc.ledge[0] && u < sc.ledge[1] ? sc.narrow : sc.half);
   T.inShortcut = (x, y, m = 0) => T.shortcuts.findIndex((sc) => { const r = T.scLocal(sc, x, y); return r.u > -0.05 && r.u < 1.05 && Math.abs(r.d) < T.scHalf(sc, r.u) - m; });
-  T.wallGap = (s, side) => { if (!T.shortcuts.length) return false; const p = T.point(s, side * WALL); return T.inShortcut(p[0], p[1], -10) >= 0; };
+  T.wallGap = (s, side) => { if (!T.shortcuts.length) return false; const p = T.point(s, side * T.wallAt(s)); return T.inShortcut(p[0], p[1], -10) >= 0; };
   // clear of every shortcut by margin (for placing trees, buildings...)
   T.scClear = (x, y, m) => !T.shortcuts.some((sc) => { const r = T.scLocal(sc, x, y); return r.u > -0.2 && r.u < 1.2 && Math.abs(r.d) < sc.half + m; });
   // moving obstacles (one kind per course, like Mario Kart 8's): things rolling down a climb towards the karts
@@ -462,12 +496,23 @@ COURSES.ruins = {
 COURSES.onsen = {
   title: 'ゆけむり温泉街',
   blurb: '雪の温泉街。凍った湖は 湖をまわる道・すべる氷の上・村の路地の3つに分かれる。カーブの内側はシャーベット雪で遅くなり、山の上の踏切では列車が通る',
-  points: [[0, 0, 0], [1230, 0, 0], [2460, 0, 0], [3690, 0, 0], [4700, 170, 0], [5700, -170, 0], [6650, 220, 4], [7300, 850, 20], [7600, 1600, 38], [7708, 2624, 40], [7462, 3854, 40], [6724, 4838, 40], [5576, 5330, 42], [4346, 5166, 62], [3450, 5080, 100], [2600, 5250, 140], [2000, 5550, 170], [1300, 5550, 200], [800, 5684, 215], [434, 6050, 230], [300, 6550, 245], [434, 7050, 260], [800, 7416, 275], [1300, 7550, 290], [2000, 7550, 310], [2700, 7550, 335], [3300, 7550, 355], [3800, 7684, 366], [4166, 8050, 377], [4300, 8550, 388], [4166, 9050, 398], [3800, 9416, 409], [3300, 9550, 420], [2500, 9550, 432], [1500, 9550, 440], [200, 9550, 446], [-1300, 9550, 450], [-2800, 9450, 448], [-3900, 9050, 440], [-4800, 8100, 400], [-5084, 6560, 330], [-4592, 5248, 260], [-5166, 3936, 190], [-4756, 2624, 120], [-3936, 1394, 60], [-2706, 492, 20], [-1394, 82, 0]],
+  points: [[0, 0, 0], [1230, 0, 0], [2460, 0, 0], [3690, 0, 0], [4700, 170, 0], [5700, -170, 0], [6650, 220, 20], [7300, 850, 140], [7600, 1600, 160], [7708, 2624, 112], [7462, 3854, 110], [6724, 4838, 110], [5576, 5330, 112], [4346, 5166, 140], [3450, 5080, 230], [2600, 5250, 330], [2000, 5550, 380], [1300, 5550, 400], [800, 5684, 412], [434, 6050, 423], [300, 6550, 435], [434, 7050, 447], [800, 7416, 458], [1300, 7550, 470], [2000, 7550, 495], [2700, 7550, 520], [3300, 7550, 545], [3800, 7684, 556], [4166, 8050, 567], [4300, 8550, 578], [4166, 9050, 588], [3800, 9416, 599], [3300, 9550, 610], [2500, 9550, 630], [1500, 9550, 700], [200, 9550, 640], [-1300, 9550, 650], [-2800, 9450, 700], [-3900, 9050, 610], [-4800, 8100, 470], [-5084, 6560, 300], [-4592, 5248, 200], [-5166, 3936, 120], [-4756, 2624, 85], [-3936, 1394, 30], [-2706, 492, 5], [-1394, 82, 0]],
+  // narrow town streets, a wider road round the lake; the hairpins and the downhill bends banked
+  baseWidth: 0.72,
+  // out of town the barrier stands well back: snow fields beside the road to cut across (slowly) - in town, close
+  field: 1500,
+  walls: [[0.0, 0.1, 540], [0.94, 1.0, 540]],
+  // and a fork on the way down, round a snowy island
+  splits: [[0.70, 0.735]],
+  // humps to fly over: two on the main street, one on the road round the lake, one at the top, a big one going down
+  bumps: [[0.03, 800, 70], [0.065, 800, 80], [0.25, 900, 85], [0.605, 900, 90], [0.745, 1000, 110], [0.895, 800, 60]],
+  widths: [[0.0, 0.1, 0.85], [0.92, 1.0, 0.85], [0.17, 0.31, 1.2]],
+  banks: [[0.385, 0.445, 0.22], [0.49, 0.555, 0.22], [0.775, 0.865, 0.16], [0.20, 0.30, 0.08]],
   itemRows: [0.07, 0.36, 0.60, 0.76],
   dash: [[0.33, 0], [0.66, -140], [0.93, 120]],
   // the two other ways round the lake: straight over the ice (short, but it slides), and the village lanes
   shortcuts: [
-    { from: [7519, 1410], to: [5116, 5324], route: true, surface: 'ice', half: 260 },
+    { from: [7699, 2756], to: [5278, 5334], route: true, surface: 'ice', half: 260 },
     { from: [6754, 449], to: [4095, 5086], route: true, via: [[5600, 1450], [4300, 2550], [3700, 4000]], half: 210, boxesAt: [0.45] },
   ],
   surfaces: [
@@ -477,7 +522,7 @@ COURSES.onsen = {
     { from: 0.835, to: 0.86, kind: 'slush', lat: [30, 340] },
   ],
   train: { at: 0.665, every: 10, v: 2000, cars: 4, span: 4400 },
-  lake: { x: 6250, y: 3350, rx: 800, ry: 1250, z: 34, frozen: true },
+  lake: { x: 6250, y: 3700, rx: 850, ry: 1150, z: 106, frozen: true },
   coins: [[0.03, 0, 5], [0.12, 0, 5], [0.36, 0, 5], [0.52, 0, 5], [0.64, 0, 5], [0.72, 0, 5], [0.86, 0, 5], [0.95, 0, 5]],
   theme: 'onsen',
 };

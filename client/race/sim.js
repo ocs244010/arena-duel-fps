@@ -235,7 +235,7 @@ function stepKart(st, k, inp, dt) {
   k.x += cx * k.speed * dt; k.y += cy * k.speed * dt;
   loc2 = T.locate(k.x, k.y, loc.idx);
   // barrier: slide along it, lose speed, cancel the drift
-  const lim = WALL - KART_R;
+  const lim = T.WL[loc2.idx] - KART_R;
   // a shortcut: through a gap in the barrier onto the dirt track across the hairpin (people only; the CPUs keep to the road)
   if (k.sc < 0 && k.player && T.shortcuts.length && Math.abs(loc2.lat) > lim) k.sc = T.inShortcut(k.x, k.y, KART_R * 0.5);
   if (k.sc >= 0 && Math.abs(loc2.lat) < lim) k.sc = -1;   // back on the road
@@ -293,7 +293,12 @@ function stepKart(st, k, inp, dt) {
   const gap = T.inGap(loc2.s) || !!loc2.scGap;
   if (!k.air && gap) { k.air = true; k.vz = 0; k.hop = false; }   // drove off the edge without the glider
   if (!k.air) {
-    k.z = loc2.z;
+    // over a sharp crest at speed the road drops away faster than the kart can fall: it takes off
+    const vc = T.VC[loc2.idx];
+    if (k.sc < 0 && !gap && k.speed > 700 && k.speed * k.speed * -vc > GRAV * 1.3) { k.air = true; k.hop = false; k.trick = false; k.vz = k.speed * T.SLOPE[loc2.idx]; k.z = loc2.z; emit(st, { type: 'crest', id: k.id }); }
+    else k.z = loc2.z;
+  }
+  if (!k.air) {
     const G = T.glider;
     if (G) { const d = ((loc2.s - G.s) % L + L) % L; if (d < G.len && k.speed > 250) { k.air = true; k.glide = true; k.hop = false; k.trick = false; k.vz = 620; if (k.drift) { k.drift = 0; k.driftT = 0; k.driftLevel = 0; } emit(st, { type: 'glider', id: k.id }); } }
     if (!k.air && loc2.scGlide && k.speed > 200) { k.air = true; k.glide = true; k.hop = false; k.trick = false; k.vz = 560; if (k.drift) { k.drift = 0; k.driftT = 0; k.driftLevel = 0; } emit(st, { type: 'glider', id: k.id }); }
@@ -417,7 +422,9 @@ function useItem(st, k, dir = 1) {
 function hitKart(st, k, kind, by) {
   if (k.starT > 0 || k.tumbleT > 0 || k.rocketT > 0 || k.netLockT > 0) return false;
   if (k.remote) { k.netLockT = 0.6; remoteFx(k, { hit: kind }); }
-  if (kind === 'spin') { k.spinT = 0.9; k.speed *= 0.35; } else { k.tumbleT = 1.3; k.vz = 300; k.air = true; k.hop = true; }
+  // gliding: the glider folds and the kart drops (into the valley, if it is over it)
+  if (k.glide) { k.glide = false; k.air = true; k.hop = false; k.vz = Math.min(k.vz, 0); }
+  if (kind === 'spin') { k.spinT = 0.9; k.speed *= 0.35; } else { k.tumbleT = 1.3; if (k.air && !k.hop) k.vz = Math.min(k.vz, 120); else { k.vz = 300; k.air = true; k.hop = true; } }
   k.drift = 0; k.driftT = 0; k.driftLevel = 0; k.boostT = 0;
   if (k.hold) { k.item = null; k.hold = 0; }   // a held item is dropped when you are hit
   loseCoins(st, k, kind === 'spin' ? 2 : 3);
@@ -432,7 +439,7 @@ function stepObjects(st, dt) {
     if (T.open && o.idx !== undefined && (o.idx <= 2 || o.idx >= T.N - 3)) { o.dead = true; continue; }   // off the end of an open road
     if (o.type === 'blue') { stepBlue(st, o, dt); continue; }
     if (o.type === 'banana') {
-      if (o.fly) { o.x += o.vx * dt; o.y += o.vy * dt; o.vz -= 1700 * dt; o.z += o.vz * dt; const l = T.locate(o.x, o.y, o.idx); o.idx = l.idx; if (Math.abs(l.lat) > WALL - 20) { o.vx *= -0.3; o.vy *= -0.3; } if (T.inGap(l.s)) { if (o.z < l.z - 500) o.dead = true; } else if (o.z <= l.z) { o.z = l.z; o.fly = false; } }   // (over the glider's gap there is no ground: it falls away)
+      if (o.fly) { o.x += o.vx * dt; o.y += o.vy * dt; o.vz -= 1700 * dt; o.z += o.vz * dt; const l = T.locate(o.x, o.y, o.idx); o.idx = l.idx; if (Math.abs(l.lat) > T.WL[l.idx] - 20) { o.vx *= -0.3; o.vy *= -0.3; } if (T.inGap(l.s)) { if (o.z < l.z - 500) o.dead = true; } else if (o.z <= l.z) { o.z = l.z; o.fly = false; } }   // (over the glider's gap there is no ground: it falls away)
       continue;
     }
     // homing: straight at a close target, otherwise along the course towards it
@@ -451,7 +458,7 @@ function stepObjects(st, dt) {
     // thrown from the air (a jump, the glider) it falls to the road; over the glider's gap it drops into it
     else if (T.inGap(loc.s) || o.z > loc.z + 1) { o.vz = (o.vz || 0) - 1700 * dt; o.z += o.vz * dt; if (T.inGap(loc.s)) { if (o.z < loc.z - 500) o.dead = true; continue; } if (o.z <= loc.z) { o.z = loc.z; o.vz = 0; } }
     else { o.z = loc.z; o.vz = 0; }
-    const lim = WALL - 16;
+    const lim = T.WL[loc.idx] - 16;
     if (Math.abs(loc.lat) > lim) {
       const side = Math.sign(loc.lat), over = Math.abs(loc.lat) - lim, tx = T.tan[loc.idx * 2], ty = T.tan[loc.idx * 2 + 1];
       const wsc = T.wsAt(loc.s); o.x -= -ty * side * over * 2 * wsc; o.y -= tx * side * over * 2 * wsc;
