@@ -33,7 +33,7 @@ function noiseNormalMap(size, scale, strength) {
 
 // ---------- sky dome: gradient, sun glow and drifting clouds ----------
 export function makeSky(theme = 'seaside') {
-  const SKY = { seaside: [[0.16, 0.42, 0.86], [0.70, 0.86, 0.98], 0.52, 0], port: [[0.14, 0.40, 0.84], [0.72, 0.86, 0.97], 0.55, 0], forest: [[0.22, 0.46, 0.80], [0.78, 0.88, 0.94], 0.48, 0], street: [[0.20, 0.46, 0.88], [0.76, 0.88, 0.98], 0.58, 0], ruins: [[0.30, 0.46, 0.70], [0.86, 0.84, 0.78], 0.46, 0], mountain: [[0.18, 0.44, 0.84], [0.74, 0.87, 0.97], 0.5, 0], iroha: [[0.16, 0.40, 0.84], [0.82, 0.87, 0.94], 0.42, 0], snow: [[0.30, 0.50, 0.80], [0.86, 0.91, 0.97], 0.44, 0], desert: [[0.18, 0.46, 0.86], [0.96, 0.86, 0.70], 0.68, 0], city: [[0.015, 0.02, 0.06], [0.07, 0.09, 0.20], 0.74, 1] }[theme] || null;
+  const SKY = { seaside: [[0.16, 0.42, 0.86], [0.70, 0.86, 0.98], 0.52, 0], port: [[0.14, 0.40, 0.84], [0.72, 0.86, 0.97], 0.55, 0], forest: [[0.22, 0.46, 0.80], [0.78, 0.88, 0.94], 0.48, 0], street: [[0.20, 0.46, 0.88], [0.76, 0.88, 0.98], 0.58, 0], ruins: [[0.30, 0.46, 0.70], [0.86, 0.84, 0.78], 0.46, 0], mountain: [[0.18, 0.44, 0.84], [0.74, 0.87, 0.97], 0.5, 0], onsen: [[0.30, 0.44, 0.74], [0.96, 0.84, 0.76], 0.5, 0], iroha: [[0.16, 0.40, 0.84], [0.82, 0.87, 0.94], 0.42, 0], snow: [[0.30, 0.50, 0.80], [0.86, 0.91, 0.97], 0.44, 0], desert: [[0.18, 0.46, 0.86], [0.96, 0.86, 0.70], 0.68, 0], city: [[0.015, 0.02, 0.06], [0.07, 0.09, 0.20], 0.74, 1] }[theme] || null;
   const [zc, hc, cv, night] = SKY;
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
@@ -82,7 +82,9 @@ export function buildCourse(scene, T, { lite = false } = {}) {
   const street = theme === 'street';   // 商店街: a shopping street by day - shops with awnings, a covered arcade
   const ruins = theme === 'ruins';     // 遺跡: old stone ruins in green hills, a cave
   const iroha = theme === 'iroha';     // いろは坂: an autumn mountain road down the hairpins, a lake and a peak at the top
-  const snow = theme === 'snow';     // スノーピーク: snow, pines, a frozen ravine, mountains all round
+  const onsen = theme === 'onsen';   // 温泉街: a snowy hot-spring town - wooden inns, lanterns, a frozen lake, a railway
+  const snow = theme === 'snow' || onsen;
+  const tKey = onsen ? 'snow' : theme;   // (the hot-spring town looks up the snow course's colours and edges)     // スノーピーク: snow, pines, a frozen ravine, mountains all round
   const desert = theme === 'desert'; // デザートキャニオン: sand dunes, red mesas, cacti, pyramids
   const city = theme === 'city' || street;   // flat streets (ナイトシティ by night, the shopping street by day)
   const seaside = theme === 'seaside' || port;
@@ -152,7 +154,7 @@ export function buildCourse(scene, T, { lite = false } = {}) {
   // the edge of the road, as the place has it (no advertising): crash barriers on the coast and mountain roads,
   // snow banks, sandstone walls in the canyon, concrete barriers in the city, railings in the town, wooden fences in
   // the forest, old stone walls in the ruins. Rails, posts and fences are drawn into a see-through texture.
-  const EDGE = { seaside: 'guard', mountain: 'guard', snow: 'snowbank', desert: 'rock', city: 'jersey', port: 'railing', forest: 'fence', street: 'railing', ruins: 'stone' }[theme] || 'guard';
+  const EDGE = { seaside: 'guard', mountain: 'guard', snow: 'snowbank', desert: 'rock', city: 'jersey', port: 'railing', forest: 'fence', street: 'railing', ruins: 'stone' }[tKey] || 'guard';
   const edgeTex = canvasTex(512, 64, (g, w, h) => {
     const posts = (col, pw) => { g.fillStyle = col; for (let x = 0; x < w; x += 128) g.fillRect(x + 4, 0, pw, h); };
     if (EDGE === 'guard') { posts('#5b6068', 10); for (const y of [10, 34]) { const gr = g.createLinearGradient(0, y, 0, y + 18); gr.addColorStop(0, '#e9ecf0'); gr.addColorStop(0.5, '#a9aeb6'); gr.addColorStop(1, '#d4d8de'); g.fillStyle = gr; g.fillRect(0, y, w, 18); } }
@@ -189,7 +191,7 @@ export function buildCourse(scene, T, { lite = false } = {}) {
   {
     const ranges = []; let a0 = -1;
     for (let i = 0; i <= N; i++) { const on = i < N && T.ISL[i] > 0.5; if (on && a0 < 0) a0 = i; if (!on && a0 >= 0) { ranges.push([a0, i - 1]); a0 = -1; } }
-    const topCol = { seaside: 0x62ad45, mountain: 0x5aa040, snow: 0xf2f6fb, desert: 0xdcb874, city: 0x6a6d74 }[theme] || 0x62ad45;
+    const topCol = { seaside: 0x62ad45, mountain: 0x5aa040, snow: 0xf2f6fb, desert: 0xdcb874, city: 0x6a6d74 }[tKey] || 0x62ad45;
     const topM = new THREE.MeshStandardMaterial({ color: topCol, roughness: 0.95 });
     for (const [i0, i1] of ranges) {
       // top
@@ -323,7 +325,7 @@ export function buildCourse(scene, T, { lite = false } = {}) {
   const poly = []; for (let i = 0; i < N; i += 6) poly.push([T.pos[i * 3], T.pos[i * 3 + 1]]);
   const inside = (x, y) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
   const NV = (GX + 1) * (GY + 1);
-  const lakeZ = T.def.lake ? T.pos[2] - 60 : 0;
+  const lakeZ = T.def.lake ? (T.def.lake.z ?? T.pos[2] - 60) : 0;
   const pierPts = []; for (const [a, b] of T.piers) for (let s2 = a; s2 <= b; s2 += 120) pierPts.push(T.point(s2, 0));
   const H = new Float32Array(NV), D = new Float32Array(NV), INF = new Uint8Array(NV), GAPV = new Uint8Array(NV), CUTV = new Uint8Array(NV);
   const pos = new Float32Array(NV * 3), col = new Float32Array(NV * 3);
@@ -362,11 +364,15 @@ export function buildCourse(scene, T, { lite = false } = {}) {
     for (const sc of T.shortcuts) { const r = T.scLocal(sc, x, y); if (r.u > -0.3 && r.u < 1.3) { const w = (1 - smooth(sc.half + 110, sc.half + 420, Math.abs(r.d))) * smooth(-0.3, 0, r.u) * (1 - smooth(1, 1.3, r.u)); if (w > 0) h += (r.z - 14 - h) * w;
       if (sc.gap && r.u > sc.gap[0] - 0.01 && r.u < sc.gap[1] + 0.01 && Math.abs(r.d) < sc.half + 260) h = Math.min(h, r.z - 460 + smooth(sc.half, sc.half + 260, Math.abs(r.d)) * 300);   // (with the pit a jump flies over)
       if (sc.ledge && r.u > sc.ledge[0] + 0.01 && r.u < sc.ledge[1] - 0.01) h = Math.min(h, r.z - 520 + smooth(sc.narrow + 60, sc.narrow + 700, Math.abs(r.d)) * 420); } }   // (and the drop either side of a ledge)
+    // the railway: a level bank square across the road
+    if (T.train) { const R = T.train, al = Math.abs((x - R.x) * R.tx + (y - R.y) * R.ty), ac = Math.abs((x - R.x) * R.ax + (y - R.y) * R.ay); if (ac < R.span / 2 + 800 && al < 700) h += (R.z - 8 - h) * (1 - smooth(160, 700, al)); }
     // the lake by the start, and the big peak over it
     const LK = T.def.lake, PK = T.def.peak;
     if (PK) { const pd = Math.hypot(x - PK.x, y - PK.y); h += PK.h * Math.exp(-((pd / PK.r) ** 2)) * smooth(WALL + 300, WALL + 2500, d); }
     if (LK) { const e = Math.hypot((x - LK.x) / LK.rx, (y - LK.y) / LK.ry); if (e < 1.25) h = Math.min(h, lakeZ - 140 + (h - lakeZ + 140) * smooth(0.85, 1.25, e)); }
     if (pierPts.length) { let pd = Infinity; for (const q of pierPts) { const dd = (q[0] - x) ** 2 + (q[1] - y) ** 2; if (dd < pd) pd = dd; } pd = Math.sqrt(pd); if (pd < 1900) h = Math.min(h, -90 + (h + 90) * smooth(WALL + 200, 1900, pd)); }   // water under a pier
+    // never above the road itself (a shortcut's flat ground, dunes or hills reaching in over its edge)
+    if (!tun && !gap && d < ROAD_HALF + CURB + 130 && !(T.ISL[best] > 0 && d < T.ISL[best] + 30)) h = Math.min(h, T.pos[best * 3 + 2] - 8);
     H[v] = h; D[v] = d; INF[v] = inf ? 1 : 0; GAPV[v] = gap ? 1 : 0;
     CUTV[v] = T.shortcuts.some((sc) => { if (sc.shape !== 'cut') return false; const r = T.scLocal(sc, x, y); return r.u > -0.05 && r.u < 1.05 && Math.abs(r.d) < sc.half + 40; }) ? 1 : 0;
     pos[v * 3] = x; pos[v * 3 + 1] = y; pos[v * 3 + 2] = h;
@@ -386,7 +392,7 @@ export function buildCourse(scene, T, { lite = false } = {}) {
     forest: ['#3f8a32', '#5aa03c', '#6e8a3a', '#c8b88a', '#8a7a52', '#7a7468', '#5f5a50', '#4a8a36'],
     iroha: ['#8a8a3a', '#a07a34', '#b0703a', '#d8c896', '#8a6a44', '#8a8478', '#6a655c', '#7a8a40'],
     ruins: ['#5a9a44', '#7aac50', '#9aa05a', '#d8c896', '#b49a62', '#8f8a7e', '#6f6a60', '#9a9486'],
-  }[theme];
+  }[tKey];
   const [cGrass, cGrass2, cDry, cSand, cWet, cRock, cRock2, cShoulder] = PAL.map((c) => new THREE.Color(c)), tmp = new THREE.Color();
   for (let v = 0; v < NV; v++) {
     const x = pos[v * 3], y = pos[v * 3 + 1], h = H[v], d = D[v], slope = nrm.getZ(v);
@@ -410,6 +416,9 @@ export function buildCourse(scene, T, { lite = false } = {}) {
   const cellAt = (x, y) => { const ix = Math.round((x - minX) / CELL), iy = Math.round((y - minY) / CELL); if (ix < 0 || iy < 0 || ix > GX || iy > GY) return -1; return iy * (GX + 1) + ix; };
   const slopeAt = (x, y) => { const v = cellAt(x, y); return v < 0 ? 1 : nrm.getZ(v); };
 
+  // stone paving for the village lanes of the hot-spring town
+  let cobbleT = null;
+  const cobbleTexOnsen = () => cobbleT || (cobbleT = canvasTex(256, 256, (g, w, h) => { g.fillStyle = '#7a7670'; g.fillRect(0, 0, w, h); for (let y = 0; y < h; y += 32) for (let x = (y / 32) % 2 ? -16 : 0; x < w; x += 32) { const v = 110 + Math.random() * 40 | 0; g.fillStyle = `rgb(${v},${v - 4},${v - 10})`; g.fillRect(x + 2, y + 2, 28, 28); } g.fillStyle = 'rgba(255,255,255,0.35)'; for (let i = 0; i < 300; i++) g.fillRect(Math.random() * w, Math.random() * h, 3, 2); }));
   // ---- shortcuts: a dirt track with rocks along both edges ----
   for (const sc of T.shortcuts) {
     // each course its own kind of back way: a sandy beach track, a packed-snow trail, a desert wash, a concrete alley, a dirt track
@@ -419,7 +428,7 @@ export function buildCourse(scene, T, { lite = false } = {}) {
       desert: { base: '#c48a52', a: 'rgba(160,104,60,0.7)', b: 'rgba(214,160,104,0.7)', track: 'rgba(120,70,40,0.35)' },
       city: { base: '#5b5e66', a: 'rgba(70,72,80,0.8)', b: 'rgba(110,112,120,0.6)', track: 'rgba(40,42,48,0.4)' },
       mountain: { base: '#9a7a52', a: 'rgba(120,92,60,0.7)', b: 'rgba(176,146,104,0.7)', track: 'rgba(70,52,34,0.35)' },
-    }[theme] || { base: '#9a7a52', a: 'rgba(120,92,60,0.7)', b: 'rgba(176,146,104,0.7)', track: 'rgba(70,52,34,0.35)' };
+    }[tKey] || { base: '#9a7a52', a: 'rgba(120,92,60,0.7)', b: 'rgba(176,146,104,0.7)', track: 'rgba(70,52,34,0.35)' };
     const dirt = canvasTex(256, 256, (g, w, h) => {
       g.fillStyle = LOOKSC.base; g.fillRect(0, 0, w, h);
       for (let i = 0; i < 5000; i++) { g.fillStyle = Math.random() < 0.5 ? LOOKSC.a : LOOKSC.b; g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 3, 2 + Math.random() * 3); }
@@ -437,12 +446,13 @@ export function buildCourse(scene, T, { lite = false } = {}) {
       const u = -ext + (1 + ext * 2) * i / n, L0 = sc.scP ? 0 : 0;
       const hw = T.scHalf(sc, u), p = T.scPoint(sc, u, -hw), q = T.scPoint(sc, u, hw), z = T.scPoint(sc, u)[2] + 3, o = pos2.length / 3;
       pos2.push(p[0], p[1], z, q[0], q[1], z); uv2.push(0, u * sc.len / 300, 1, u * sc.len / 300);
-      const paveU = (uu) => (sc.kind && sc.kind !== 'jump' && sc.kind !== 'glide' && uu > sc.rough[1]) || (sc.ledge && uu > sc.ledge[0] && uu < sc.ledge[1]);
+      const paveU = (uu) => (sc.kind && sc.kind !== 'jump' && sc.kind !== 'glide' && sc.kind !== 'route' && uu > sc.rough[1]) || (sc.ledge && uu > sc.ledge[0] && uu < sc.ledge[1]);
       if (i && !inGapU(u) && !inGapU(prevU) && !paveU(u) && !paveU(prevU)) idx2.push(o - 2, o - 1, o, o - 1, o + 1, o);
       prevU = u;
     }
     const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.Float32BufferAttribute(pos2, 3)); g2.setAttribute('uv', new THREE.Float32BufferAttribute(uv2, 2)); g2.setIndex(idx2); g2.computeVertexNormals();
-    if (sc.shape !== 'cut') scene.add(shadowy(new THREE.Mesh(g2, new THREE.MeshStandardMaterial({ map: dirt, roughness: city ? 0.8 : 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })), false, true));
+    if (sc.route) scene.add(shadowy(new THREE.Mesh(g2, sc.surface === 'ice' ? new THREE.MeshStandardMaterial({ color: 0x9fd2ee, roughness: 0.05, metalness: 0.15, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }) : new THREE.MeshStandardMaterial({ map: cobbleTexOnsen(), roughness: 0.9, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })), false, true));
+    else if (sc.shape !== 'cut') scene.add(shadowy(new THREE.Mesh(g2, new THREE.MeshStandardMaterial({ map: dirt, roughness: city ? 0.8 : 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })), false, true));
     // past the rough start of a big shortcut: a paved lane (with walls), or a narrow deck over a drop - planks out over the
     // water in the port, a steel girder over a building site in the city, a rock ledge on the mountain
     if (sc.kind === 'pads' || sc.kind === 'ledge' || sc.ledge) {
@@ -575,10 +585,10 @@ export function buildCourse(scene, T, { lite = false } = {}) {
     : new THREE.MeshStandardMaterial({ color: 0x1b78b8, roughness: 0.06, metalness: 0.1, normalMap: waterN, normalScale: new THREE.Vector2(0.35, 0.35), transparent: true, opacity: 0.9 });
   const water = new THREE.Mesh(new THREE.PlaneGeometry(90000, 90000), wm); water.visible = (seaside || snow || mountain) && !T.open; water.position.set((minX + maxX) / 2, (minY + maxY) / 2, -30); water.receiveShadow = true; scene.add(water);
   if (!snow) anim.push((t) => { waterN.offset.set(t * 0.006, t * 0.004); });
-  if (T.def.lake) { const LK = T.def.lake, lk = new THREE.Mesh(new THREE.CircleGeometry(1, 64), wm); lk.scale.set(LK.rx * 1.3, LK.ry * 1.3, 1); lk.position.set(LK.x, LK.y, lakeZ); lk.receiveShadow = true; scene.add(lk); }
+  if (T.def.lake) { const LK = T.def.lake, lk = new THREE.Mesh(new THREE.CircleGeometry(1, 64), LK.frozen ? new THREE.MeshStandardMaterial({ color: 0xa9d6f0, roughness: 0.06, metalness: 0.12 }) : wm); lk.scale.set(LK.rx * 1.3, LK.ry * 1.3, 1); lk.position.set(LK.x, LK.y, lakeZ); lk.receiveShadow = true; scene.add(lk); }
 
   // ---- vegetation and props (instanced) ----
-  const offTrack = (x, y, margin) => { const l = T.locate(x, y); return Math.abs(l.lat) > WALL + margin && !(T.inGap(l.s) && Math.abs(l.lat) < WALL + 900) && !T.shortcuts.some((sc) => { const r = T.scLocal(sc, x, y); return r.u > -0.1 && r.u < 1.1 && Math.abs(r.d) < sc.half + margin; }); };
+  const offTrack = (x, y, margin) => { const l = T.locate(x, y); return Math.abs(l.lat) > WALL + margin && T.railClear(x, y, 140) && !(T.inGap(l.s) && Math.abs(l.lat) < WALL + 900) && !T.shortcuts.some((sc) => { const r = T.scLocal(sc, x, y); return r.u > -0.1 && r.u < 1.1 && Math.abs(r.d) < sc.half + margin; }); };
   const place = (count, test, tries = count * 30) => { const out = []; for (let i = 0; i < tries && out.length < count; i++) { const x = minX + rnd() * (maxX - minX), y = minY + rnd() * (maxY - minY), h = heightAt(x, y); if (test(x, y, h)) out.push([x, y, h, rnd()]); } return out; };
   const inst = (geo, mat, spots, scale = (r) => 1, extra) => {
     const m = new THREE.InstancedMesh(geo, mat, spots.length); const mt = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), zA = new THREE.Vector3(0, 0, 1);
@@ -695,6 +705,70 @@ export function buildCourse(scene, T, { lite = false } = {}) {
       const board = new THREE.Mesh(new THREE.PlaneGeometry(90, 90).rotateX(Math.PI / 2).rotateZ(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, side: THREE.DoubleSide }));
       board.position.z = 190; grp.add(shadowy(post), shadowy(board)); scene.add(grp);
     });
+  }
+  // ---- the hot-spring town: wooden inns along the main street and the village lanes, lanterns, the railway ----
+  const gates = [];
+  if (onsen) {
+    const parts = { wall: [], wood: [], roof: [], snowT: [], paper: [] };
+    const tf = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 0, 1);
+    const put = (key, geo, x, y, z, yaw) => { tf.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1)); parts[key].push(geo.clone().applyMatrix4(tf)); };
+    // an inn: plaster walls on a dark wooden frame, a dark gabled roof with snow on it, two floors now and then
+    const inn = (x, y, yaw, r) => {
+      const w = 340 + r * 160, dd = 260, fl = r > 0.5 ? 2 : 1, H = 150 * fl, gz = heightAt(x, y);
+      put('wall', new THREE.BoxGeometry(w - 20, dd - 20, H + 200).translate(0, 0, (H - 200) / 2), x, y, gz, yaw);   // (down into the ground on a slope)
+      for (const sx of [-1, 1]) put('wood', new THREE.BoxGeometry(14, dd, H).translate(sx * (w / 2 - 7), 0, H / 2), x, y, gz, yaw);
+      for (let f = 1; f <= fl; f++) put('wood', new THREE.BoxGeometry(w, dd + 6, 12).translate(0, 0, f * 150 - 6), x, y, gz, yaw);
+      const half = dd / 2 + 30, rise = 90, slope = Math.hypot(half, rise), ang = Math.atan2(rise, half);
+      for (const sd of [-1, 1]) {
+        const roofG = new THREE.BoxGeometry(w + 60, slope, 12).rotateX(-sd * ang).translate(0, sd * half / 2, H + rise / 2);
+        put('roof', roofG, x, y, gz, yaw);
+        put('snowT', new THREE.BoxGeometry(w + 40, slope * 0.9, 8).rotateX(-sd * ang).translate(0, sd * half / 2, H + rise / 2 + 9), x, y, gz, yaw);
+      }
+      // a paper lantern by the door
+      const fx = x + Math.cos(yaw - Math.PI / 2) * (dd / 2 + 6), fy = y + Math.sin(yaw - Math.PI / 2) * (dd / 2 + 6);
+      put('paper', new THREE.CylinderGeometry(16, 16, 34, 10).rotateX(Math.PI / 2), fx, fy, gz + 110, yaw);
+    };
+    const R = (k) => ((Math.sin(k * 12.9898) * 43758.5453) % 1 + 1) % 1;
+    // the main street (round the start) and the village lanes, houses facing the way
+    let k = 0;
+    for (let sx = -2600; sx < 4400; sx += 560) for (const sd of [1, -1]) { const p = T.point(sx, sd * (WALL + 230)); if (!T.scClear(p[0], p[1], 120)) continue; inn(p[0], p[1], T.yaw[T.idxAt(sx)] + (sd > 0 ? 0 : Math.PI), R(k++)); }
+    for (const sc of T.shortcuts) if (sc.route && sc.surface !== 'ice') for (let along = 300; along < sc.len - 300; along += 560) for (const sd of [1, -1]) {
+      const p = T.scPoint(sc, along / sc.len, sd * (sc.half + 240)); if (Math.abs(T.locate(p[0], p[1]).lat) < WALL + 200) continue;
+      inn(p[0], p[1], p[3] + (sd > 0 ? 0 : Math.PI), R(k++));
+    }
+    const mats = { wall: new THREE.MeshStandardMaterial({ color: 0xe9e2d2, roughness: 0.9 }), wood: new THREE.MeshStandardMaterial({ color: 0x4a3020, roughness: 0.8 }), roof: new THREE.MeshStandardMaterial({ color: 0x3a3e46, roughness: 0.7 }), snowT: new THREE.MeshStandardMaterial({ color: 0xf6f9fd, roughness: 0.9 }), paper: new THREE.MeshStandardMaterial({ color: 0xffb060, emissive: 0xff8a2a, emissiveIntensity: 0.9, roughness: 0.6 }) };
+    for (const key in parts) if (parts[key].length) scene.add(shadowy(new THREE.Mesh(mergeGeometries(parts[key].map((g) => g.index ? g.toNonIndexed() : g)), mats[key])));
+    // lanterns on posts along the main street
+    const lantG = [], postG = [];
+    for (let sx = -2400; sx < 4400; sx += 320) for (const sd of [1, -1]) { const p = T.point(sx, sd * (WALL + 50)); const z = p[2]; postG.push(new THREE.CylinderGeometry(5, 6, 170, 6).rotateX(Math.PI / 2).translate(p[0], p[1], z + 85).toNonIndexed()); lantG.push(new THREE.CylinderGeometry(18, 18, 40, 10).rotateX(Math.PI / 2).translate(p[0], p[1], z + 180).toNonIndexed()); }
+    scene.add(shadowy(new THREE.Mesh(mergeGeometries(postG), mats.wood))); scene.add(new THREE.Mesh(mergeGeometries(lantG), mats.paper));
+    // slush on the inside of the bends: grey-white mush over the road
+    const slushT = canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#d8dde4'; g.fillRect(0, 0, w, h); for (let i = 0; i < 900; i++) { g.fillStyle = Math.random() < 0.5 ? 'rgba(150,160,175,0.6)' : 'rgba(255,255,255,0.7)'; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 1 + Math.random() * 3, 0, 7); g.fill(); } });
+    for (const q of T.surfaces) if (q.kind === 'slush') {
+      const lo = Math.max(-ROAD_HALF, q.lo), hi = Math.min(ROAD_HALF, q.hi), ps = [], us = [], ix = [], n = Math.ceil((q.s1 - q.s0) / 40);
+      for (let i = 0; i <= n; i++) { const sx = q.s0 + (q.s1 - q.s0) * i / n, a = T.point(sx, lo), b = T.point(sx, hi), o = ps.length / 3, edge = Math.min(1, Math.min(i, n - i) / 4); ps.push(a[0], a[1], a[2] + 5, b[0], b[1], b[2] + 5); us.push(0, sx / 300, (hi - lo) / 300, sx / 300); if (i) ix.push(o - 2, o - 1, o, o - 1, o + 1, o); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(ps, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(us, 2)); g.setIndex(ix); g.computeVertexNormals();
+      scene.add(shadowy(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: slushT, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })), false, true));
+    }
+  }
+  // the railway: rails and sleepers across the road, and a crossing gate on each side with red lights
+  if (T.train) {
+    const R = T.train, ang = Math.atan2(R.ay, R.ax), railG = [], slG = [];
+    for (const o of [-38, 38]) railG.push(new THREE.BoxGeometry(R.span + 1600, 8, 10).translate(0, o, 5).toNonIndexed());
+    for (let u = -R.span / 2 - 800; u < R.span / 2 + 800; u += 110) slG.push(new THREE.BoxGeometry(26, 110, 8).translate(u, 0, 0).toNonIndexed());
+    const railM = new THREE.MeshStandardMaterial({ color: 0x6a6e76, metalness: 0.6, roughness: 0.4 }), slM = new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 0.9 });
+    for (const [geos, m] of [[railG, railM], [slG, slM]]) { const mm = new THREE.Mesh(mergeGeometries(geos), m); mm.position.set(R.x, R.y, R.z + 2); mm.rotation.z = ang; scene.add(shadowy(mm, false, true)); }
+    const postM = new THREE.MeshStandardMaterial({ color: 0x222226, roughness: 0.5 }), armM = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.6 }), stripeM = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.6 });
+    for (const sd of [1, -1]) {   // before and after the rails, on the right of each way in
+      const along = sd * 260, lat = -sd * (ROAD_HALF + 70), p = T.point(R.s + along, lat), gp = new THREE.Group(); gp.position.set(p[0], p[1], p[2]); gp.rotation.z = T.yaw[T.idxAt(R.s + along)] + (sd > 0 ? Math.PI : 0); scene.add(gp);
+      gp.add(shadowy(new THREE.Mesh(new THREE.CylinderGeometry(8, 9, 260, 8).rotateX(Math.PI / 2).translate(0, 0, 130), postM)));
+      const lights = []; for (const lx of [-26, 26]) { const l = new THREE.Mesh(new THREE.SphereGeometry(12, 10, 8), new THREE.MeshBasicMaterial({ color: 0x401010 })); l.position.set(-14, lx, 230); gp.add(l); lights.push(l); }
+      // the arm: pivots at the post, across the lane
+      const pivot = new THREE.Group(); pivot.position.set(0, 0, 120); gp.add(pivot);
+      const arm = new THREE.Group(); pivot.add(arm);
+      for (let i = 0; i < 6; i++) { const seg = new THREE.Mesh(new THREE.BoxGeometry(10, 60, 10), i % 2 ? stripeM : armM); seg.position.set(0, 30 + i * 60 * 0 + i * 60, 0); arm.add(seg); }
+      arm.rotation.z = 0; gates.push({ pivot, lights, sd });
+    }
   }
   // lighthouse on the east cape
   if (seaside) {
@@ -826,5 +900,5 @@ export function buildCourse(scene, T, { lite = false } = {}) {
     snowfall.position.set(cam.x, cam.y, cam.z);
     snowfall.geometry.attributes.position.needsUpdate = true;
   };
-  return { heightAt, update: (t) => { for (const f of anim) f(t); }, followSnow, bounds: { minX, minY, maxX, maxY, pad: M } };
+  return { heightAt, update: (t) => { for (const f of anim) f(t); }, followSnow, gates, bounds: { minX, minY, maxX, maxY, pad: M } };
 }

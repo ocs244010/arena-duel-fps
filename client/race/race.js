@@ -9,7 +9,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { paintTexture } from '../render/playermodel.js';
 import { loadPaint, loadGallery } from '../skinpaint.js';
 import { PLAYER_COLORS } from '../../shared/constants.js';
-import { buildTrack, COURSES, bouldersAt } from './track.js';
+import { buildTrack, COURSES, bouldersAt, trainAt } from './track.js';
 import { createRace, stepRace, ITEM_JA, raceTimeText } from './sim.js';
 import { hostSnapshot, forGuest, applySnapshot, guestUpdate, applyGuestUpdate } from './racenet.js';
 import { buildCourse, makeSky, SUN_DIR, canvasTex } from './scenery.js';
@@ -92,6 +92,7 @@ export function startRace(opts) {
     snow: { fog: [0xdbe6f1, 3500, 16000], hemi: [0xdcefff, 0x6a7a4a, 0.9], sun: [0xfff1d8, 2.6], env: 0.55 },
     desert: { fog: [0xead8b4, 5000, 21000], hemi: [0xfff0d8, 0x9a7a4a, 0.9], sun: [0xffe6c0, 2.9], env: 0.5 },
     mountain: { fog: [0xc8e0f2, 5500, 24000], hemi: [0xdcefff, 0x5a7a3a, 0.9], sun: [0xfff1d8, 2.7], env: 0.55 },
+    onsen: { fog: [0xdcdde6, 4200, 20000], hemi: [0xffeede, 0x6a6a78, 0.9], sun: [0xffdcb8, 2.4], env: 0.5 },
     iroha: { fog: [0xd8dde6, 6500, 30000], hemi: [0xfff2e0, 0x7a5a36, 0.9], sun: [0xffe6c4, 2.7], env: 0.5 },
     port: { fog: [0xc6e2f6, 5000, 22000], hemi: [0xdcefff, 0x6a7a4a, 0.9], sun: [0xfff1d8, 2.6], env: 0.55 },
     forest: { fog: [0xb8d4c0, 3000, 15000], hemi: [0xd8f0d8, 0x3a5a2a, 0.85], sun: [0xfff0c8, 2.3], env: 0.5 },
@@ -115,6 +116,19 @@ export function startRace(opts) {
   scene.add(sun, sun.target);
   const camera = new THREE.PerspectiveCamera(72, 1, 4, 60000); camera.up.set(0, 0, 1);
   const course = buildCourse(scene, T, { lite });
+  // the train: a few red and cream carriages
+  let trainMesh = null;
+  if (T.train) {
+    const R = T.train; trainMesh = new THREE.Group();
+    const bodyM = new THREE.MeshStandardMaterial({ color: 0xb8322a, roughness: 0.5, metalness: 0.2 }), creamM = new THREE.MeshStandardMaterial({ color: 0xf1e6cc, roughness: 0.6 }), winM = new THREE.MeshStandardMaterial({ color: 0x2a3446, roughness: 0.2, metalness: 0.4 }), roofM = new THREE.MeshStandardMaterial({ color: 0x5a5e66, roughness: 0.6 });
+    for (let i = 0; i < R.cars; i++) {
+      const c = new THREE.Group(); c.position.x = (i - (R.cars - 1) / 2) * R.carLen;
+      const add = (geo, m, z) => { const o = new THREE.Mesh(geo, m); o.position.z = z; o.castShadow = true; c.add(o); };
+      add(new THREE.BoxGeometry(R.carLen - 20, R.half * 2, 70), bodyM, 50); add(new THREE.BoxGeometry(R.carLen - 20, R.half * 2 + 2, 50), creamM, 110); add(new THREE.BoxGeometry(R.carLen - 60, R.half * 2 + 4, 26), winM, 112); add(new THREE.BoxGeometry(R.carLen - 16, R.half * 2 - 10, 14), roofM, 142);
+      trainMesh.add(c);
+    }
+    trainMesh.rotation.z = Math.atan2(R.ay, R.ax); trainMesh.visible = false; scene.add(trainMesh);
+  }
   // moving obstacles: boulders, snowballs, beach balls, cars (as the course has them)
   const hazMeshes = new Map();   // hazard -> [{ g, m }]
   for (const H of T.hazards) {
@@ -460,6 +474,14 @@ export function startRace(opts) {
       if (v.held) { v.held.position.set(k.x - cy * 50, k.y - sy * 50, k.z + 4); v.held.rotation.z = heldType === 'banana' ? k.yaw : now / 120; }
       if (v.tag) { v.tag.position.set(k.x, k.y, k.z + 76); v.tag.visible = !intro && Math.hypot(k.x - me.x, k.y - me.y) < 2600; }
     });
+    if (trainMesh) {
+      const R = T.train, tr = trainAt(T, st.t);
+      trainMesh.visible = !!(tr && tr.u !== null);
+      if (trainMesh.visible) trainMesh.position.set(R.x + R.ax * tr.u, R.y + R.ay * tr.u, R.z + 6);
+      // the gates come down and the lights flash while the train is near
+      const closed = !!(tr && tr.closed), blink = Math.floor(clock * 2.5) % 2;
+      for (const g of course.gates) { g.pivot.rotation.x += ((closed ? 0 : Math.PI / 2) - g.pivot.rotation.x) * Math.min(1, dt * 3); g.lights.forEach((l, i) => l.material.color.setHex(closed && (i === blink) ? 0xff2a1a : 0x401010)); }
+    }
     if (T.hazards.length) {
       const bs = bouldersAt(T, st.t);
       for (const [H, pool] of hazMeshes) {

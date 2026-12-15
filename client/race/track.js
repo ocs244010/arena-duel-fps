@@ -148,7 +148,12 @@ export function buildTrack(def) {
   T.tunnels = (def.tunnels || []).map(([a, b]) => [a * LEN, b * LEN]);
   // coin lines: [fraction, lateral, count, lateral drift per coin]
   T.coins = [];
-  for (const [f, lat, n, dl = 0] of def.coins || []) for (let i = 0; i < n; i++) { const sc = f * LEN + i * 70, la = lat + dl * i; if (Math.abs(la) < T.islandAt(sc) + 40) continue; const p = T.point(sc, la); T.coins.push({ x: p[0], y: p[1], z: p[2], s: sc }); }
+  // (each line is laid in three lanes across the road, a little staggered, so the kart in front cannot take them all)
+  for (const [f, lat, n, dl = 0] of def.coins || []) for (const [lo, ds] of [[0, 0], [-210, 120], [210, 240]]) {
+    const base = Math.max(-ROAD_HALF + 60, Math.min(ROAD_HALF - 60, lat + lo)), m = lo ? Math.max(3, n - 2) : n;
+    if (lo && Math.abs(base - lat) < 150) continue;   // (squeezed against the edge: no room for that lane)
+    for (let i = 0; i < m; i++) { const sc = f * LEN + ds + i * 70, la = Math.max(-ROAD_HALF + 50, Math.min(ROAD_HALF - 50, base + dl * i)); if (Math.abs(la) < T.islandAt(sc) + 40) continue; const p = T.point(sc, la); T.coins.push({ x: p[0], y: p[1], z: p[2], s: sc }); }
+  }
   // shortcuts: a dirt track straight across the inside of a hairpin, from a gap in the barrier on one stretch to a gap
   // on the other (slow going without a mushroom). Given by two points on the course; the corridor runs between the
   // barriers on the facing sides.
@@ -175,6 +180,11 @@ export function buildTrack(def) {
       const i1 = l1.idx, nx = -tan[i1 * 2 + 1] * side1, ny = tan[i1 * 2] * side1, out = (b[0] - a[0]) * nx + (b[1] - a[1]) * ny;
       const c = [a[0] + nx * out, a[1] + ny * out, (a[2] + b[2]) / 2];
       pts = [a, c, b];
+    } else if (d.via) {
+      // a route of its own: through the given points (the ground drops / rises evenly along it)
+      const raw = [a, ...d.via.map((v) => [v[0], v[1], 0]), b]; let tot = 0; const cum = [0];
+      for (let i = 1; i < raw.length; i++) { tot += Math.hypot(raw[i][0] - raw[i - 1][0], raw[i][1] - raw[i - 1][1]); cum.push(tot); }
+      pts = raw.map((p, i) => [p[0], p[1], a[2] + (b[2] - a[2]) * (cum[i] / tot)]);
     } else if (shape === 'lead') {
       // leave the road at a slant and join the other stretch at a slant (no hard turn in or out at speed)
       const D = d.lead || 750, i1 = l1.idx, i2 = l2.idx;
@@ -199,7 +209,7 @@ export function buildTrack(def) {
       pts = [a, p1, p2, b];
     } else pts = [a, b];
     // fall back to a straight cut if a shape would touch the road
-    const bad = shape === 'lead' ? !clear((pts[1][0] + pts[2][0]) / 2, (pts[1][1] + pts[2][1]) / 2) : pts.some((p, i) => { const t = i / (pts.length - 1); return t > 0.2 && t < 0.8 && !clear(p[0], p[1]); }) || (pts.length === 3 && !clear(pts[1][0], pts[1][1]));
+    const bad = d.via ? false : shape === 'lead' ? !clear((pts[1][0] + pts[2][0]) / 2, (pts[1][1] + pts[2][1]) / 2) : pts.some((p, i) => { const t = i / (pts.length - 1); return t > 0.2 && t < 0.8 && !clear(p[0], p[1]); }) || (pts.length === 3 && !clear(pts[1][0], pts[1][1]));
     if (bad) pts = [a, b];
     const segs = []; let len = 0;
     for (let i = 0; i < pts.length - 1; i++) { const p = pts[i], q = pts[i + 1], l = Math.hypot(q[0] - p[0], q[1] - p[1]); segs.push({ p, q, l, at: len, ux: (q[0] - p[0]) / l, uy: (q[1] - p[1]) / l, yaw: Math.atan2(q[1] - p[1], q[0] - p[0]) }); len += l; }
@@ -234,6 +244,10 @@ export function buildTrack(def) {
       sc.narrow = d.half || (diff === 'hard' ? 95 : diff === 'medium' ? 125 : 160);   // the width of its narrow, unfenced part
       sc.paved = d.kind !== 'jump' && d.kind !== 'glide' ? true : !!d.paved;
     }
+    // a route: another way round, as wide as a lane or two, walled, nothing to slow you on the way in - its own
+    // surface (an icy lake, a village lane) is what makes it different
+    if (d.route) { sc.route = true; sc.kind = 'route'; sc.rough = [0, 0]; sc.pads = []; sc.half = d.half || 230; sc.paved = true; sc.diff = 'easy'; }
+    sc.surface = d.surface || null; sc.boxesAt = d.boxesAt || null;
     return sc;
   });
   // where a kart is relative to a shortcut: u along it (0 at the first gap, 1 at the second), d sideways from the
@@ -277,7 +291,26 @@ export function buildTrack(def) {
     return { kind: h.kind || 'rock', lo, hi, len: hi - lo, ...k, lanes: h.kind === 'car' ? [-170, 150, -60, 200, -200, 40] : [-200, 60, 230, -90, 150, -240, 10, 200, -150] };
   });
   T.boulders = T.hazards[0] || null;
+  // patches of a different surface on the road: [{ from, to (lap fractions), kind: 'slush'|'ice'|'water', lat: [lo, hi] }]
+  T.surfaces = (def.surfaces || []).map((q) => ({ s0: q.from * LEN, s1: q.to * LEN, kind: q.kind, lo: q.lat ? q.lat[0] : -9999, hi: q.lat ? q.lat[1] : 9999 }));
+  T.surfaceAt = (s, lat) => { for (const q of T.surfaces) if (s > q.s0 && s < q.s1 && lat > q.lo && lat < q.hi) return q.kind; return null; };
+  // a railway crossing: a train runs across the road now and then (rails square to the road at that point)
+  if (def.train) {
+    const D = def.train, sx = D.at * LEN, p = T.point(sx, 0), i = T.idxAt(sx);
+    T.train = { s: sx, x: p[0], y: p[1], z: p[2], tx: tan[i * 2], ty: tan[i * 2 + 1], ax: -tan[i * 2 + 1], ay: tan[i * 2], every: D.every || 12, v: D.v || 2300, cars: D.cars || 5, carLen: 300, span: D.span || 12000, half: 62, side: D.side || 1 };
+    T.train.len = T.train.cars * T.train.carLen;
+  }
+  T.railClear = (x, y, m) => !T.train || Math.abs((x - T.train.x) * T.train.tx + (y - T.train.y) * T.train.ty) > T.train.half + m;
   return T;
+}
+
+// the train at time t: where its middle is along the rails (from the crossing; null between trains), and whether the
+// crossing is closed (the train is near or on it)
+export function trainAt(T, t) {
+  const R = T.train; if (!R) return null;
+  const tt = (t + 60) % R.every, u = R.side * (-R.span / 2 + tt * R.v);
+  const on = Math.abs(u) < R.span / 2;
+  return { u: on ? u : null, closed: on && Math.abs(u) < R.len / 2 + 2600 };
 }
 
 // the moving obstacles at time t: [{ x, y, z (centre), s, lat, n, roll, h (its kind) }]
@@ -423,6 +456,31 @@ COURSES.ruins = {
   coins: [[0.03, 0, 6], [0.11, -160, 5, 30], [0.26, 0, 6], [0.36, 150, 5], [0.48, 0, 5], [0.63, -150, 5, 40], [0.75, 150, 5], [0.88, 0, 5], [0.95, -150, 5]],
   theme: 'ruins',
 };
+// ---- 雪の温泉街: a winter hot-spring town. Its play: three ways round the frozen lake (the road round it, straight
+// across the slippery ice, or the village lanes with item boxes), slush on the inside of the bends, and a railway
+// crossing where a train goes through now and then ----
+COURSES.onsen = {
+  title: 'ゆけむり温泉街',
+  blurb: '雪の温泉街。凍った湖は 湖をまわる道・すべる氷の上・村の路地の3つに分かれる。カーブの内側はシャーベット雪で遅くなり、山の上の踏切では列車が通る',
+  points: [[0, 0, 0], [1230, 0, 0], [2460, 0, 0], [3690, 0, 0], [4700, 170, 0], [5700, -170, 0], [6650, 220, 4], [7300, 850, 20], [7600, 1600, 38], [7708, 2624, 40], [7462, 3854, 40], [6724, 4838, 40], [5576, 5330, 42], [4346, 5166, 62], [3450, 5080, 100], [2600, 5250, 140], [2000, 5550, 170], [1300, 5550, 200], [800, 5684, 215], [434, 6050, 230], [300, 6550, 245], [434, 7050, 260], [800, 7416, 275], [1300, 7550, 290], [2000, 7550, 310], [2700, 7550, 335], [3300, 7550, 355], [3800, 7684, 366], [4166, 8050, 377], [4300, 8550, 388], [4166, 9050, 398], [3800, 9416, 409], [3300, 9550, 420], [2500, 9550, 432], [1500, 9550, 440], [200, 9550, 446], [-1300, 9550, 450], [-2800, 9450, 448], [-3900, 9050, 440], [-4800, 8100, 400], [-5084, 6560, 330], [-4592, 5248, 260], [-5166, 3936, 190], [-4756, 2624, 120], [-3936, 1394, 60], [-2706, 492, 20], [-1394, 82, 0]],
+  itemRows: [0.07, 0.36, 0.60, 0.76],
+  dash: [[0.33, 0], [0.66, -140], [0.93, 120]],
+  // the two other ways round the lake: straight over the ice (short, but it slides), and the village lanes
+  shortcuts: [
+    { from: [7519, 1410], to: [5116, 5324], route: true, surface: 'ice', half: 260 },
+    { from: [6754, 449], to: [4095, 5086], route: true, via: [[5600, 1450], [4300, 2550], [3700, 4000]], half: 210, boxesAt: [0.45] },
+  ],
+  surfaces: [
+    { from: 0.39, to: 0.44, kind: 'slush', lat: [-340, -30] },
+    { from: 0.50, to: 0.55, kind: 'slush', lat: [30, 340] },
+    { from: 0.80, to: 0.825, kind: 'slush', lat: [-340, -30] },
+    { from: 0.835, to: 0.86, kind: 'slush', lat: [30, 340] },
+  ],
+  train: { at: 0.665, every: 10, v: 2000, cars: 4, span: 4400 },
+  lake: { x: 6250, y: 3350, rx: 800, ry: 1250, z: 34, frozen: true },
+  coins: [[0.03, 0, 5], [0.12, 0, 5], [0.36, 0, 5], [0.52, 0, 5], [0.64, 0, 5], [0.72, 0, 5], [0.86, 0, 5], [0.95, 0, 5]],
+  theme: 'onsen',
+};
 // ---- いろは坂: a mountain road run once, from the lake at the top down the hairpins to the foot ----
 // The road is laid out like a turtle: ['S', len] straight on, ['C', deg, R] a bend (+ = left), ['U', side] a hairpin
 // (radius 1000, +1 left / -1 right). It drops steadily (grade) all the way down; every hairpin is noted.
@@ -472,5 +530,5 @@ export const COURSE_LIST = Object.entries(COURSES).map(([id, c]) => ({ id, title
 export const CUPS = [
   { name: 'カップ1', courses: ['seaside', 'snow', 'desert', 'city'] },
   { name: 'カップ2', courses: ['port', 'forest', 'street', 'ruins'] },
-  { name: 'カップ3', courses: ['mountain', 'iroha'] },
+  { name: 'カップ3', courses: ['mountain', 'iroha', 'onsen'] },
 ];
