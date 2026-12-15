@@ -446,8 +446,10 @@ function stepObjects(st, dt) {
     }
     o.x += Math.cos(o.yaw) * o.speed * dt; o.y += Math.sin(o.yaw) * o.speed * dt;
     const loc = T.locate(o.x, o.y, o.idx); o.idx = loc.idx;
+    // a red shell homing in flies after its target, in the air too (off a glider, over the gap)
+    if (o.type === 'red' && o.target >= 0) { const tk = st.karts[o.target]; const want = Math.max(T.inGap(loc.s) ? -Infinity : loc.z, tk.air ? tk.z : loc.z); o.z += (want - o.z) * Math.min(1, dt * 5); o.vz = 0; }
     // thrown from the air (a jump, the glider) it falls to the road; over the glider's gap it drops into it
-    if (T.inGap(loc.s) || o.z > loc.z + 1) { o.vz = (o.vz || 0) - 1700 * dt; o.z += o.vz * dt; if (T.inGap(loc.s)) { if (o.z < loc.z - 500) o.dead = true; continue; } if (o.z <= loc.z) { o.z = loc.z; o.vz = 0; } }
+    else if (T.inGap(loc.s) || o.z > loc.z + 1) { o.vz = (o.vz || 0) - 1700 * dt; o.z += o.vz * dt; if (T.inGap(loc.s)) { if (o.z < loc.z - 500) o.dead = true; continue; } if (o.z <= loc.z) { o.z = loc.z; o.vz = 0; } }
     else { o.z = loc.z; o.vz = 0; }
     const lim = WALL - 16;
     if (Math.abs(loc.lat) > lim) {
