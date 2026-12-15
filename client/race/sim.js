@@ -528,7 +528,9 @@ function rocketMove(st, k, dt) {
   k.rocketT -= dt;
   k.speed = ROCKET_V; k.air = false; k.glide = false; k.hop = false; k.vz = 0; k.trick = false;
   k.drift = 0; k.driftT = 0; k.driftLevel = 0; k.spinT = 0; k.tumbleT = 0; k.steer *= 0.9;
-  k.rLat += (0 - k.rLat) * Math.min(1, dt * 1.5);
+  // (round a split's island, on the side it is already on)
+  const isl = Math.max(T.islandAt(k.s), T.islandAt(k.s + 600), T.islandAt(k.s + 1200)), rWant = isl > 0 ? (Math.sign(k.rLat || k.lat) || 1) * (isl + 140) : 0;
+  k.rLat += (rWant - k.rLat) * Math.min(1, dt * (isl > 0 ? 4 : 1.5));
   let loc2;
   if (k.sc >= 0) {
     // on a shortcut: on along it (over its gaps too) and out onto the road at its far end
@@ -591,7 +593,7 @@ function stepBoxes(st, dt) {
   for (const b of st.boxes) {
     if (b.downT > 0) { b.downT -= dt; continue; }
     for (const k of st.karts) {
-      if (Math.hypot(k.x - b.x, k.y - b.y) < 52 && Math.abs(k.z - b.z) < 80) {
+      if (Math.hypot(k.x - b.x, k.y - b.y) < 52 && k.z - b.z < 150 && b.z - k.z < 80) {   // (a hop over a bump still takes it)
         b.downT = 1.0; emit(st, { type: 'box', id: k.id, x: b.x, y: b.y, z: b.z });
         if (!k.item && k.rollT <= 0 && !k.finished) { k.rollT = 1.0; emit(st, { type: 'roll', id: k.id }); }
         break;

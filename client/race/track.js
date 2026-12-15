@@ -331,7 +331,7 @@ export function buildTrack(def) {
   // a railway crossing: a train runs across the road now and then (rails square to the road at that point)
   if (def.train) {
     const D = def.train, sx = D.at * LEN, p = T.point(sx, 0), i = T.idxAt(sx);
-    T.train = { s: sx, x: p[0], y: p[1], z: p[2], tx: tan[i * 2], ty: tan[i * 2 + 1], ax: -tan[i * 2 + 1], ay: tan[i * 2], every: D.every || 12, v: D.v || 2300, cars: D.cars || 5, carLen: 300, span: D.span || 12000, half: 62, side: D.side || 1 };
+    T.train = { s: sx, x: p[0], y: p[1], z: p[2], tx: tan[i * 2], ty: tan[i * 2 + 1], ax: -tan[i * 2 + 1], ay: tan[i * 2], every: D.every || 12, v: D.v || 2300, cars: D.cars || 5, carLen: 300, span: D.span || 12000, half: 62, side: D.side || 1, lead: D.lead || 2.2 };
     T.train.len = T.train.cars * T.train.carLen;
   }
   T.railClear = (x, y, m) => !T.train || Math.abs((x - T.train.x) * T.train.tx + (y - T.train.y) * T.train.ty) > T.train.half + m;
@@ -342,9 +342,11 @@ export function buildTrack(def) {
 // crossing is closed (the train is near or on it)
 export function trainAt(T, t) {
   const R = T.train; if (!R) return null;
-  const tt = (t + 60) % R.every, u = R.side * (-R.span / 2 + tt * R.v);
-  const on = Math.abs(u) < R.span / 2;
-  return { u: on ? u : null, closed: on && Math.abs(u) < R.len / 2 + 2600 };
+  // (each cycle starts a few seconds before the train comes into sight, so the gates are down well before it arrives)
+  const tt = ((t + 60) % R.every) - R.lead, uv = -R.span / 2 + tt * R.v, u = R.side * uv;
+  const on = tt >= 0 && uv < R.span / 2;
+  const toArrive = (-R.len / 2 - 80 - uv) / R.v;
+  return { u: on ? u : null, closed: toArrive < R.lead + 0.4 && uv < R.len / 2 + 150 };
 }
 
 // the moving obstacles at time t: [{ x, y, z (centre), s, lat, n, roll, h (its kind) }]
@@ -505,10 +507,10 @@ COURSES.onsen = {
   // and a fork on the way down, round a snowy island
   splits: [[0.70, 0.735]],
   // humps to fly over: two on the main street, one on the road round the lake, one at the top, a big one going down
-  bumps: [[0.03, 800, 70], [0.065, 800, 80], [0.25, 900, 85], [0.605, 900, 90], [0.745, 1000, 110], [0.895, 800, 60]],
+  bumps: [[0.03, 800, 70], [0.065, 800, 80], [0.25, 900, 85], [0.585, 900, 90], [0.745, 1000, 110], [0.895, 800, 60]],
   widths: [[0.0, 0.1, 0.85], [0.92, 1.0, 0.85], [0.17, 0.31, 1.2]],
   banks: [[0.385, 0.445, 0.22], [0.49, 0.555, 0.22], [0.775, 0.865, 0.16], [0.20, 0.30, 0.08]],
-  itemRows: [0.07, 0.36, 0.60, 0.76],
+  itemRows: [0.095, 0.36, 0.57, 0.82],
   dash: [[0.33, 0], [0.66, -140], [0.93, 120]],
   // the two other ways round the lake: straight over the ice (short, but it slides), and the village lanes
   shortcuts: [
@@ -521,7 +523,7 @@ COURSES.onsen = {
     { from: 0.80, to: 0.825, kind: 'slush', lat: [-340, -30] },
     { from: 0.835, to: 0.86, kind: 'slush', lat: [30, 340] },
   ],
-  train: { at: 0.665, every: 10, v: 2000, cars: 4, span: 4400 },
+  train: { at: 0.665, every: 13, v: 1300, cars: 4, span: 4400, lead: 2.2 },
   lake: { x: 6250, y: 3700, rx: 850, ry: 1150, z: 106, frozen: true },
   coins: [[0.03, 0, 5], [0.12, 0, 5], [0.36, 0, 5], [0.52, 0, 5], [0.64, 0, 5], [0.72, 0, 5], [0.86, 0, 5], [0.95, 0, 5]],
   theme: 'onsen',
