@@ -1,7 +1,7 @@
 // Kart race (client/race/): the course geometry and whole races run headless.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTrack, COURSES, WALL } from '../client/race/track.js';
+import { buildTrack, COURSES, CUPS, WALL } from '../client/race/track.js';
 import { createRace, stepRace, LAPS } from '../client/race/sim.js';
 
 const T = buildTrack(COURSES.seaside);
@@ -144,14 +144,17 @@ test('items: rocket drives itself (even over the glider gap), thunder shrinks ev
   // rocket on every course: it carries the kart a long way and never drops it
   for (const name of Object.keys(COURSES)) {
     const C = buildTrack(COURSES[name]);
-    const st = createRace(C, [{ name: 'P', color: 0, player: true }], { seed: 3 }); st.t = 0.5;
-    const k = st.karts[0]; let falls = 0;
-    for (let lap = 0; lap < 6; lap++) {
+    // last of 8 with everyone else far ahead: it runs its full 8 s
+    const st = createRace(C, field(true), { seed: 3 }); st.t = 0.5;
+    const k = st.karts[5]; let falls = 0;
+    const ahead = () => { for (const o of st.karts) if (o !== k) { o.prog = k.prog + 1e6; o.item = null; } };
+    for (let lap = 0; lap < 4; lap++) {   // (4 rockets: the race is not over yet)
+      ahead();
       k.item = 'rocket'; k.itemCount = 1; k.rollT = 0;
       const p0 = k.prog; stepRace(st, 1 / 120, use);
       assert.ok(k.rocketT > 0, name);
-      for (let i = 0; i < 6.5 * 120; i++) { stepRace(st, 1 / 120, { throttle: true }); for (const e of st.events) if (e.type === 'fall') falls++; st.events.length = 0; }
-      assert.ok(k.rocketT === 0 && k.prog - p0 > 9000, `${name}: rocket moved ${Math.round(k.prog - p0)}`);
+      for (let i = 0; i < 10 * 120; i++) { ahead(); stepRace(st, 1 / 120, { throttle: true }); for (const e of st.events) if (e.type === 'fall') falls++; st.events.length = 0; }
+      assert.ok(k.rocketT === 0 && k.prog - p0 > 12000, `${name}: rocket moved ${Math.round(k.prog - p0)} rocketT ${k.rocketT} item ${k.item}`);
     }
     assert.equal(falls, 0, name + ': no falls on the rocket');
   }
@@ -178,4 +181,108 @@ test('race: it ends as soon as the player finishes, without waiting for the CPUs
   const me = st.karts[5];
   for (let i = 0; i < 400 * 120 && !st.over; i++) { stepRace(st, 1 / 120, null); st.events.length = 0; }
   assert.ok(st.over && me.finished && st.overT === me.finishT);
+});
+
+test('items: only one thunder at a time; the back of the pack gets strong items', () => {
+  const st = createRace(T, field(false), { seed: 13 });
+  run(st, null, 10);
+  const last = st.karts.find((k) => k.place === 8), other = st.karts.find((k) => k.place === 1);
+  // far behind the leader: the strong items (close behind, in a pack, it would be the middle ones)
+  last.prog = other.prog - 9000;
+  const roll = (k) => { k.item = null; k.rollT = 1 / 240; stepRace(st, 1 / 120, null); const it = k.item; st.events.length = 0; return it; };
+  const got = {};
+  other.item = 'thunder';
+  for (let i = 0; i < 400; i++) { const it = roll(last); got[it] = (got[it] || 0) + 1; other.item = 'thunder'; }
+  assert.ok(!got.thunder, 'no thunder while someone holds one');
+  const strong = (got.star || 0) + (got.rocket || 0) + (got.dash3 || 0) + (got.blue || 0);
+  assert.ok(strong > 400 * 0.6, JSON.stringify(got));
+  assert.ok(!got.green && !got.banana, JSON.stringify(got));
+  // last place but right behind the leader: middle items (no rockets)
+  last.prog = other.prog - 300; const got2 = {};
+  for (let i = 0; i < 300; i++) { last.prog = other.prog - 300; const it = roll(last); got2[it] = (got2[it] || 0) + 1; }
+  assert.ok(!got2.rocket && !got2.star, JSON.stringify(got2));
+});
+
+test('shortcuts: every course has some; each one works for a person and skips course; CPUs keep out; boulders roll', async () => {
+  const { bouldersAt } = await import('../client/race/track.js');
+  for (const id of Object.keys(COURSES)) {
+    const C = buildTrack(COURSES[id]);
+    assert.ok(C.shortcuts.length >= 2, id + ': shortcuts ' + C.shortcuts.length);
+    for (const sc of C.shortcuts) {
+      const st = createRace(C, [{ name: 'P', color: 0, player: true }], { seed: 2 }); st.t = 1;
+      const k = st.karts[0];
+      // on the first stretch, just before the gap, pointing into the shortcut
+      const p = C.point(sc.s1, sc.side1 * 200), l = C.locate(p[0], p[1]);
+      Object.assign(k, { x: p[0], y: p[1], z: p[2], idx: l.idx, s: l.s, lat: l.lat, yaw: sc.yaw, speed: 700, prog: l.s });
+      const p0 = k.prog; let wasIn = false;
+      for (let i = 0; i < 25 * 120; i++) {
+        // aim into the gap, then along the dirt, then on along the road
+        const lastG = sc.segs[sc.segs.length - 1], ru = C.scLocal(sc, k.x, k.y).u, ahead = Math.min(0.2, 300 / sc.len);
+        const tgt = !wasIn ? C.scPoint(sc, Math.min(0.3, 400 / sc.len)) : k.sc >= 0 ? (ru < 1 - ahead ? C.scPoint(sc, ru + ahead) : [sc.b[0] + lastG.ux * 400, sc.b[1] + lastG.uy * 400]) : C.point(k.s + 600, 0);
+        const d = Math.atan2(tgt[1] - k.y, tgt[0] - k.x) - k.yaw, steer = Math.max(-1, Math.min(1, Math.atan2(Math.sin(d), Math.cos(d)) * 3));
+        stepRace(st, 1 / 120, { throttle: true, steer }); st.events.length = 0;
+        if (k.sc >= 0) wasIn = true;
+        if (wasIn && k.sc < 0 && Math.abs(k.s - sc.s2) < 800) break;
+      }
+      const tag = `${id} ${Math.round(sc.s1)}`;
+      assert.ok(wasIn, tag + ': went into the shortcut');
+      assert.ok(k.sc < 0 && Math.abs(k.s - sc.s2) < 800, tag + ': came out on the later stretch: s ' + Math.round(k.s) + ' vs ' + Math.round(sc.s2));
+      assert.ok(k.prog - p0 > (sc.s2 - sc.s1) * 0.8, tag + ': progress counted');
+      assert.ok(!k.fallT, tag + ': no fall');
+    }
+  }
+  // CPUs never go in
+  const C = buildTrack(COURSES.mountain);
+  const st2 = createRace(C, field(false), { seed: 4 });
+  let cpuIn = false; for (let i = 0; i < 120 * 120; i++) { stepRace(st2, 1 / 120, null); st2.events.length = 0; if (st2.karts.some((q) => q.sc >= 0)) cpuIn = true; }
+  assert.ok(!cpuIn);
+  // boulders: a few at a time on the climb
+  const n = bouldersAt(C, 5).length; assert.ok(n >= 2 && n <= 5, 'boulders ' + n);
+});
+
+test('items: the golden mushroom boosts on every press for 7.5 s', () => {
+  const st = createRace(T, [{ name: 'P', color: 0, player: true }], { seed: 6 }); st.t = 1;
+  const k = st.karts[0]; k.item = 'gold'; k.rollT = 0;
+  let boosts = 0;
+  for (let i = 0; i < 9 * 120; i++) {
+    const press = i % 120 === 0;
+    stepRace(st, 1 / 120, { throttle: true, itemPress: press, itemRelease: press, itemDir: 1 });
+    for (const e of st.events) if (e.type === 'itemUse') boosts++; st.events.length = 0;
+  }
+  assert.equal(boosts, 8, 'a boost each second until the time is up');
+  assert.equal(k.item, null);
+});
+
+test('items: the rocket stops early once it has passed a third of the field; star 7.5 s; thunder and blue shell cool down', () => {
+  const st = createRace(T, field(true), { seed: 21 }); st.t = 1;
+  const k = st.karts[5];
+  // everyone a little way ahead, in a line: passing three of them ends it
+  st.karts.forEach((o, i) => { if (o !== k) o.prog = k.prog + 400 + i * 300; });
+  k.item = 'rocket'; k.rollT = 0;
+  stepRace(st, 1 / 120, { throttle: true, itemPress: true, itemRelease: true, itemDir: 1 });
+  let t = 0; while (k.rocketT > 0 && t < 10) { stepRace(st, 1 / 120, { throttle: true }); st.events.length = 0; t += 1 / 120; }
+  assert.ok(t < 7.5, 'ended early after passing: ' + t.toFixed(2));
+  const s2 = createRace(T, [{ name: 'P', color: 0, player: true }], { seed: 1 }); s2.t = 1;
+  s2.karts[0].item = 'star'; stepRace(s2, 1 / 120, { throttle: true, itemPress: true, itemRelease: true, itemDir: 1 });
+  assert.ok(Math.abs(s2.karts[0].starT - 7.5) < 0.05);
+  // after a thunder, none for 30 s
+  const s3 = createRace(T, field(false), { seed: 13 }); run(s3, null, 5);
+  const last = s3.karts.find((q) => q.place === 8), lead = s3.karts.find((q) => q.place === 1);
+  s3.cool = { thunder: s3.t + 30, blue: s3.t + 30 };
+  const got = {}; for (let i = 0; i < 300; i++) { last.prog = lead.prog - 9000; last.item = null; last.rollT = 1 / 240; stepRace(s3, 1 / 120, null); s3.events.length = 0; got[last.item] = (got[last.item] || 0) + 1; }
+  assert.ok(!got.thunder && !got.blue, JSON.stringify(got));
+});
+
+test('いろは坂: an open road run once in three sections, with barriers at both ends', () => {
+  const T = buildTrack(COURSES.iroha);
+  assert.ok(T.open && T.length > 90000);
+  assert.ok(CUPS.some((c) => c.courses.includes('iroha')));
+  // the start line is s = 0 and the finish T.length; locate gives the same distances back
+  for (const f of [0, 0.25, 0.5, 0.75, 1]) { const p = T.point(f * T.length, 100); const l = T.locate(p[0], p[1]); assert.ok(Math.abs(l.s - f * T.length) < 2, `s at ${f}`); }
+  const st = createRace(T, Array.from({ length: 8 }, (_, i) => ({ name: 'c' + i, color: 0, player: false })), { seed: 5 });
+  const sections = [];
+  while (!st.over && st.t < 300) { stepRace(st, 1 / 120, null); for (const e of st.events) if (e.type === 'lap' && e.id === 0) sections.push(e.lap); st.events.length = 0; }
+  assert.ok(st.over, 'every CPU gets down');
+  assert.deepEqual(sections, [2, 3]);
+  for (const k of st.karts) assert.ok(k.s <= T.sEnd - 59 && k.s >= T.s0, 'kept inside the road ends');
 });

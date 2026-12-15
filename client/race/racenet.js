@@ -19,7 +19,7 @@ export function hostSnapshot(st, events) {
   return {
     t: 'snap', time: r1(st.t), over: st.over ? 1 : 0, overT: r1(st.overT),
     k: st.karts.map((k) => pack(k, KF)),
-    o: st.objs.map((o) => [o.id, o.type, r1(o.x), r1(o.y), r1(o.z), o.fly ? 1 : 0]),
+    o: st.objs.map((o) => [o.id, o.type, r1(o.x), r1(o.y), r1(o.z), o.fly ? 1 : 0, o.target ?? -1]),
     b: st.boxes.map((b) => r1(b.downT)), c: st.coins.map((c) => (c.downT > 0 ? 1 : 0)),
     ev: events.filter((e) => e.type !== 'count' && e.type !== 'go'),
   };
@@ -36,9 +36,9 @@ export function applySnapshot(st, m, slot) {
     else setPuppet(k, v);
   });
   const prev = new Map(st.objs.map((o) => [o.id, o]));
-  st.objs = m.o.map(([id, type, x, y, z, fly]) => {
+  st.objs = m.o.map(([id, type, x, y, z, fly, target]) => {
     const p = prev.get(id), dtS = p ? Math.max(1 / 60, (m.time - p.at) || 1 / 30) : 0;
-    const o = { id, type, x, y, z, fly: !!fly, at: m.time };
+    const o = { id, type, x, y, z, fly: !!fly, at: m.time, target: target ?? -1 };
     if (p && dtS < 0.3) { o.vx = (x - p.sx) / dtS; o.vy = (y - p.sy) / dtS; o.vz = type === 'banana' && !fly ? 0 : (z - p.sz) / dtS; }
     o.sx = x; o.sy = y; o.sz = z;
     if (p) { o.x = p.x + (x - p.x) * 0.5; o.y = p.y + (y - p.y) * 0.5; o.z = p.z + (z - p.z) * 0.5; }   // ease, no jumps

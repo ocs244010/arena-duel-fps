@@ -1,7 +1,7 @@
 // Kart race simulation: karts, drifting with mini-turbos, items, CPU drivers, laps and places. No three.js and no DOM:
 // race.js draws it and feeds the player's input, tests/race.test.mjs runs whole races headless.
 // Z up; a kart is a point on the track surface with a heading, a speed and a little vertical motion (hops, ramps).
-import { ROAD_HALF, WALL } from './track.js';
+import { ROAD_HALF, WALL, bouldersAt } from './track.js';
 
 export const LAPS = 3;
 export const KART_R = 30;
@@ -12,9 +12,11 @@ const GRAV = 1700;
 export const DRIFT_LEVELS = [1.0, 2.0, 3.0];   // charge needed for the blue / orange / purple mini-turbo
 const DRIFT_BOOST = [0.6, 1.05, 1.5];          // its boost length (s)
 const ROCKET_V = VMAX * 1.55;   // the rocket drives itself along the course at this speed
-const ROCKET_T = 6;
+const ROCKET_T = 8;              // the rocket: up to 8 s (Mario Kart 8: at least 8 s, or until it has passed a third of the field)
+const STAR_T = 7.5;             // star: Mario Kart 8 is 7.54 s
+const COOL = { thunder: 30, blue: 30 };   // after one is used, nobody gets another for this long
 const BLUE_V = 2400;            // the blue shell flies over the course towards the leader
-export const ITEM_JA = { dash: 'キノコ', dash3: 'トリプルキノコ', banana: 'バナナ', green: 'こうら', red: '追いかけこうら', star: 'むてき', coin: 'コイン', blue: '青こうら', thunder: 'サンダー', rocket: 'ロケット' };
+export const ITEM_JA = { dash: 'キノコ', dash3: 'トリプルキノコ', banana: 'バナナ', green: '緑こうら', red: '赤こうら', star: 'むてき', coin: 'コイン', blue: '青こうら', thunder: 'サンダー', rocket: 'ロケット', gold: '金キノコ' };
 export const MAX_COINS = 10;
 const COIN_SPEED = 0.008;       // each coin held: +0.8% top speed (10 coins: +8%)
 export const CPU_SKILL = { easy: 0.85, normal: 0.93, hard: 1.0 };
@@ -40,11 +42,12 @@ export function createRace(track, racers, opts = {}) {
       item: null, itemCount: 0, rollT: 0, offroad: false, finished: false, finishT: 0, lastLap: 0,
       // CPU
       lane: (R() * 2 - 1) * 140, laneT: R() * 10, cornerT: 0, itemWait: 1 + R() * 3, startBoost: R() < 0.5, mood: R(),
-      wheel: 0, visYaw: 0, coins: 0, glide: false, fallT: 0, shrinkT: 0, rocketT: 0, rLat: 0,
+      wheel: 0, visYaw: 0, coins: 0, glide: false, fallT: 0, shrinkT: 0, rocketT: 0, rLat: 0, sc: -1, scU: 0, fallSc: -1,
     };
   });
   const boxes = [];
-  for (const s of track.itemRows) for (let k = -2; k <= 2; k++) { const p = track.point(s, k * 110); boxes.push({ x: p[0], y: p[1], z: p[2], s, lat: k * 110, downT: 0 }); }
+  for (const s of track.itemRows) for (let k = -2; k <= 2; k++) { const ih = track.islandAt(s); if (ih > 0 && Math.abs(k * 110) < ih + 50) continue;   // (not on a split's island)
+    const p = track.point(s, k * 110); boxes.push({ x: p[0], y: p[1], z: p[2], s, lat: k * 110, downT: 0 }); }
   const coins = track.coins.map((c) => ({ ...c, downT: 0 }));
   return { track, karts, boxes, coins, objs: [], t: -3.2, laps, skill, rng: R, events: [], over: false, overT: 0, startHeld: new Map(), nextObj: 1 };
 }
@@ -76,7 +79,7 @@ export function stepRace(st, dt, input = {}) {
     if (st.t >= 0) { pushOwnKart(st); for (const o of st.objs) { o.x += (o.vx || 0) * dt; o.y += (o.vy || 0) * dt; o.z += (o.vz || 0) * dt; } }
     return;
   }
-  if (st.t >= 0) { collideKarts(st); stepObjects(st, dt); stepBoxes(st, dt); stepCoins(st, dt); }
+  if (st.t >= 0) { collideKarts(st); stepObjects(st, dt); stepBoxes(st, dt); stepCoins(st, dt); stepBoulders(st); }
   // places by progress (finished karts keep their finishing order)
   const order = [...st.karts].sort((a, b) => (a.finished && b.finished ? a.finishT - b.finishT : a.finished ? -1 : b.finished ? 1 : b.prog - a.prog));
   order.forEach((k, i) => { k.place = i + 1; });
@@ -133,7 +136,7 @@ export function applyFx(st, k, fx) {
     k.drift = 0; k.driftT = 0; k.driftLevel = 0; k.boostT = 0;
   }
   if (fx.boost) k.boostT = Math.max(k.boostT, fx.boost);
-  if (fx.rocket) { k.rocketT = ROCKET_T; k.rLat = k.lat; k.spinT = 0; k.tumbleT = 0; k.drift = 0; k.driftT = 0; k.driftLevel = 0; }
+  if (fx.rocket) { k.rocketT = ROCKET_T; k.rocketFrom = k.place; k.rLat = k.lat; k.spinT = 0; k.tumbleT = 0; k.drift = 0; k.driftT = 0; k.driftLevel = 0; }
   if (fx.speed) k.speed += fx.speed;
 }
 // guest side: bump off the others (the host decides any star / rocket hits)
@@ -150,11 +153,13 @@ function pushOwnKart(st) {
 // put a kart that fell back on the road (like being fished out): past the gap if it fell into it, else a bit back
 function respawn(st, k) {
   const T = st.track, L = T.length;
-  const sNew = T.inGap(k.s) || (T.glider && Math.abs(k.s - T.glider.gapFrom) < 400) ? T.glider.gapTo + 220 : k.s - 300;
+  // (fallen off a shortcut: back on the road where it began)
+  const sNew = k.fallSc >= 0 && T.shortcuts[k.fallSc] ? T.shortcuts[k.fallSc].s1 - 150 : T.inGap(k.s) || (T.glider && Math.abs(k.s - T.glider.gapFrom) < 400) ? T.glider.gapTo + 220 : k.s - 300;
+  k.fallSc = -1; k.sc = -1;
   const p = T.point(sNew, 0), loc = T.locate(p[0], p[1], T.idxAt(sNew));
   let ds = loc.s - k.s; if (ds < -L / 2) ds += L; if (ds > L / 2) ds -= L;
   if (!k.finished) k.prog += ds;
-  Object.assign(k, { x: p[0], y: p[1], z: p[2], vz: 0, air: false, glide: false, hop: false, yaw: loc.yaw, speed: 0, idx: loc.idx, s: loc.s, lat: loc.lat, drift: 0, driftT: 0, driftLevel: 0, spinT: 0, tumbleT: 0, boostT: 0 });
+  Object.assign(k, { x: p[0], y: p[1], z: p[2], vz: 0, air: false, glide: false, hop: false, yaw: loc.yaw, speed: 0, idx: loc.idx, s: loc.s, lat: loc.lat, drift: 0, driftT: 0, driftLevel: 0, spinT: 0, tumbleT: 0, boostT: 0, sc: -1 });
   emit(st, { type: 'respawn', id: k.id });
 }
 
@@ -171,14 +176,18 @@ function stepKart(st, k, inp, dt) {
   else {
   // ---- top speed for this moment ----
   let vmax = VMAX * (k.player ? 1 : st.skill * k.rubber || st.skill);
-  if (k.offroad && k.boostT <= 0 && k.starT <= 0) vmax *= OFFROAD_V;
+  if (k.offroad && !k.air && k.boostT <= 0 && k.starT <= 0) vmax *= OFFROAD_V;
   vmax *= 1 + COIN_SPEED * k.coins;
   if (k.boostT > 0 || k.starT > 0) vmax = VMAX * BOOST_V * (1 + COIN_SPEED * 0.5 * k.coins);
   if (k.drift) vmax *= 0.97;
   if (k.shrinkT > 0) vmax *= 0.8;   // shrunk by the thunder: slower
+  const scNow = k.sc >= 0 ? T.shortcuts[k.sc] : null;
+  if (scNow && scNow.kind && k.scU < scNow.rough[1]) { if (!k.air && k.boostT <= 0 && k.starT <= 0) vmax *= 0.3 / (k.offroad ? OFFROAD_V : 1); }   // the rough way in to a big shortcut: very slow without a mushroom
+  else if (scNow && (scNow.paved || scNow.kind)) { if (k.offroad && !k.air && k.boostT <= 0 && k.starT <= 0) vmax /= OFFROAD_V; }   // a paved alley / the rest of a big one: full speed
+  else if (scNow && !k.air && k.boostT <= 0 && k.starT <= 0) vmax *= 0.65;   // the dirt of a shortcut: slow without a mushroom
   // ---- throttle / brake ----
   if (stunned) k.speed -= k.speed * (k.tumbleT > 0 ? 3.2 : 2.2) * dt;
-  else if (k.glide) k.speed += (Math.max(vmax, VMAX) * 0.96 - k.speed) * 0.35 * dt;   // gliding: the wing holds the speed
+  else if (k.glide) k.speed += (Math.max(vmax, VMAX) * 0.96 - k.speed) * (k.sc >= 0 ? 0.08 : 0.5) * dt;   // gliding: the wing holds the speed (off a shortcut's boost pad and ramp, the speed it launched at)
   else if (k.boostT > 0 || k.starT > 0) k.speed = Math.min(vmax, k.speed + 2600 * dt);
   else if (inp.throttle && !inp.brake) {
     if (k.speed < vmax) k.speed = Math.min(vmax, k.speed + (vmax - k.speed) * 1.5 * dt + 120 * dt);
@@ -221,10 +230,29 @@ function stepKart(st, k, inp, dt) {
   loc2 = T.locate(k.x, k.y, loc.idx);
   // barrier: slide along it, lose speed, cancel the drift
   const lim = WALL - KART_R;
-  if (Math.abs(loc2.lat) > lim) {
+  // a shortcut: through a gap in the barrier onto the dirt track across the hairpin (people only; the CPUs keep to the road)
+  if (k.sc < 0 && k.player && T.shortcuts.length && Math.abs(loc2.lat) > lim) k.sc = T.inShortcut(k.x, k.y, KART_R * 0.5);
+  if (k.sc >= 0 && Math.abs(loc2.lat) < lim) k.sc = -1;   // back on the road
+  let inFoot = false;
+  if (k.sc >= 0) {
+    const sc = T.shortcuts[k.sc], r = T.scLocal(sc, k.x, k.y);
+    inFoot = r.u > -0.05 && r.u < 1.05; k.scU = r.u;
+    // a ledge: off its side you fall (back to where the shortcut began)
+    if (sc.ledge && !k.air && r.u > sc.ledge[0] && r.u < sc.ledge[1] && Math.abs(r.d) > sc.narrow + KART_R * 0.3) { k.fallT = 1.2; k.fallSc = k.sc; k.glide = false; loseCoins(st, k, 3); emit(st, { type: 'fall', id: k.id }); return; }
+    if (inFoot && !(sc.ledge && r.u > sc.ledge[0] && r.u < sc.ledge[1])) {
+      // keep within its width (sideways from the nearest piece of it)
+      const off = Math.abs(r.d) - (sc.half - KART_R);
+      if (off > 0) { const sd = Math.sign(r.d), gx = -Math.sin(r.yaw), gy = Math.cos(r.yaw); k.x -= gx * sd * off; k.y -= gy * sd * off; k.speed *= 0.985; if (k.drift) { k.drift = 0; k.driftT = 0; k.driftLevel = 0; } }
+    }
+    if (r.u > 0 && r.u < 1) {   // on it: progress runs along the course it skips; boost pad, ramp and gap of a jump
+      const vs = sc.s1 + r.u * (sc.s2 - sc.s1), on = (rg) => rg && r.u > rg[0] && r.u < rg[1];
+      loc2 = { idx: T.idxAt(vs), s: vs, lat: 9999, z: r.z, yaw: r.yaw, scDash: on(sc.dash) || (sc.pads && sc.pads.some(on)), scRamp: on(sc.ramp), scGap: on(sc.gap), scGlide: on(sc.glide) };
+    }
+  }
+  if (!inFoot && Math.abs(loc2.lat) > lim) {
     const side = Math.sign(loc2.lat), over = Math.abs(loc2.lat) - lim;
     const tx = T.tan[loc2.idx * 2], ty = T.tan[loc2.idx * 2 + 1];
-    k.x -= -ty * side * over; k.y -= tx * side * over;
+    const wsc = T.wsAt(loc2.s); k.x -= -ty * side * over * wsc; k.y -= tx * side * over * wsc;
     const rel = wrapA(k.yaw - loc2.yaw);
     const into = Math.sin(rel) * side;                // >0: heading into this wall
     if (into > 0.05) {
@@ -236,34 +264,66 @@ function stepKart(st, k, inp, dt) {
     }
     loc2 = T.locate(k.x, k.y, loc2.idx);
   }
+  // the island in the middle of a split: like a barrier, from whichever side the kart is on
+  const isl = k.sc < 0 ? T.islandAt(loc2.s) : 0;
+  if (isl > 0) {
+    const wsc = T.wsAt(loc2.s), want = isl + KART_R / wsc;
+    if (Math.abs(loc2.lat) < want) {
+      const side = Math.sign(k.lat || loc2.lat) || 1, over = want - side * loc2.lat, tx = T.tan[loc2.idx * 2], ty = T.tan[loc2.idx * 2 + 1];
+      k.x += -ty * side * over * wsc; k.y += tx * side * over * wsc;
+      const rel = wrapA(k.yaw - loc2.yaw), into = -Math.sin(rel) * side;
+      if (into > 0.05) {
+        k.yaw = wrapA(loc2.yaw + (Math.abs(rel) > Math.PI / 2 ? Math.PI : 0) - Math.sin(rel) * 0.25 * (Math.abs(rel) > Math.PI / 2 ? -1 : 1));
+        const hit = Math.abs(k.speed) * into; k.speed *= 1 - Math.min(0.55, into * 0.9);
+        if (hit > 150) emit(st, { type: 'wall', id: k.id, power: hit });
+        if (k.drift) { k.drift = 0; k.driftT = 0; k.driftLevel = 0; }
+      }
+      loc2 = T.locate(k.x, k.y, loc2.idx);
+    }
+  }
   // ---- vertical: follow the road, hops and the ramp ----
-  const gap = T.inGap(loc2.s);
+  const gap = T.inGap(loc2.s) || !!loc2.scGap;
   if (!k.air && gap) { k.air = true; k.vz = 0; k.hop = false; }   // drove off the edge without the glider
   if (!k.air) {
     k.z = loc2.z;
     const G = T.glider;
     if (G) { const d = ((loc2.s - G.s) % L + L) % L; if (d < G.len && k.speed > 250) { k.air = true; k.glide = true; k.hop = false; k.trick = false; k.vz = 620; if (k.drift) { k.drift = 0; k.driftT = 0; k.driftLevel = 0; } emit(st, { type: 'glider', id: k.id }); } }
-    if (!k.air) for (const r of T.ramps) { const d = ((loc2.s - r.s) % L + L) % L; if (d < r.len && k.speed > 300 && Math.abs(loc2.lat) < ROAD_HALF) { k.air = true; k.vz = 480 + k.speed * 0.22; k.hop = false; k.trick = false; emit(st, { type: 'ramp', id: k.id }); break; } }
+    if (!k.air && loc2.scGlide && k.speed > 200) { k.air = true; k.glide = true; k.hop = false; k.trick = false; k.vz = 560; if (k.drift) { k.drift = 0; k.driftT = 0; k.driftLevel = 0; } emit(st, { type: 'glider', id: k.id }); }
+    if (!k.air && loc2.scRamp && k.speed > 200) { k.air = true; k.vz = 380 + k.speed * 0.1; k.hop = false; k.trick = false; emit(st, { type: 'ramp', id: k.id }); }
+    if (!k.air) for (const r of T.ramps) { const d = ((loc2.s - r.s) % L + L) % L; if (d < r.len && k.speed > 300 && Math.abs(loc2.lat - r.lat) < r.half + KART_R * 0.5) { k.air = true; k.vz = 320 + k.speed * 0.14; k.hop = false; k.trick = false; emit(st, { type: 'ramp', id: k.id }); break; } }
   } else {
     k.z += k.vz * dt;
     if (k.glide) {
       // after the launch rises and tops out, the glider sinks towards a line a little above the course below it,
       // so it carries the kart over the gap and lands it just after
+      // like Mario Kart's glider: it sinks slowly; over the gap it never sinks below a line a little above the course,
+      // so it gets across
       if (k.vz > 0) k.vz -= 900 * dt;
-      else { const want = gap ? loc2.z + 150 : loc2.z - 80;   /* past the gap: come down and land */ k.vz += (Math.max(-470, Math.min(0, (want - k.z) * 1.6)) - k.vz) * Math.min(1, dt * 3); }
+      else {
+        let sink = -280;
+        if (gap) sink = Math.max(sink, Math.min(0, (loc2.z + 150 - k.z) * 1.6));
+        k.vz += (sink - k.vz) * Math.min(1, dt * 3);
+      }
     } else k.vz -= GRAV * dt;
     if (!k.hop && inp.trick && !k.trick && !stunned) { k.trick = true; k.trickT = 0.45; k.boostT = Math.max(k.boostT, 0.3);   /* a short burst at the moment of the jump action */ emit(st, { type: 'trick', id: k.id }); emit(st, { type: 'boost', id: k.id, trick: true }); }   /* the jump action boosts right away, mid-air */
-    if (gap && k.z < loc2.z - 260) { k.fallT = 1.4; k.glide = false; loseCoins(st, k, 3); emit(st, { type: 'fall', id: k.id }); }
+    if (gap && k.z < loc2.z - 260) { k.fallT = 1.4; k.fallSc = k.sc; k.glide = false; loseCoins(st, k, 3); emit(st, { type: 'fall', id: k.id }); }
     else if (!gap && k.z <= loc2.z) { k.glide = false; k.z = loc2.z; k.vz = 0; k.air = false; k.trick = false; k.hop = false; }
   }
   }
   // ---- dash panels ----
+  if (!k.air && loc2.scDash) { if (k.boostT < 0.9) emit(st, { type: 'boost', id: k.id, panel: true }); k.boostT = Math.max(k.boostT, 1.0); }
   if (!k.air) for (const d of T.dash) { const ds = ((loc2.s - d.s) % L + L) % L; if (ds < d.len && Math.abs(loc2.lat - d.lat) < d.half) { if (k.boostT < 0.9) emit(st, { type: 'boost', id: k.id, panel: true }); k.boostT = Math.max(k.boostT, 1.0); } }
   // ---- progress along the lap (unwrapped) ----
   let ds = loc2.s - k.s; if (ds < -L / 2) ds += L; if (ds > L / 2) ds -= L;
   if (!k.finished) k.prog += ds;
   k.idx = loc2.idx; k.s = loc2.s; k.lat = loc2.lat;
-  const lap = Math.floor(k.prog / L);
+  // an open road ends in a barrier at each end
+  if (T.open && (k.s < T.s0 + 60 || k.s > T.sEnd - 60)) {
+    const sIn = Math.min(T.sEnd - 60, Math.max(T.s0 + 60, k.s)), p = T.point(sIn, k.lat);
+    k.prog += sIn - k.s; k.x = p[0]; k.y = p[1]; k.s = sIn; k.speed *= 0.3;
+  }
+  // laps (an open road: its sections, a third of the way each)
+  const lap = Math.floor(k.prog / (T.open ? L / st.laps : L));
   if (!k.finished && lap > k.lastLap) {
     k.lastLap = lap;
     if (lap >= st.laps) { k.finished = true; k.finishT = st.t; emit(st, { type: 'finish', id: k.id }); }
@@ -274,6 +334,7 @@ function stepKart(st, k, inp, dt) {
 }
 
 function stepItems(st, k, inp, dt, stunned) {
+  if (k.goldT > 0) { k.goldT -= dt; if (k.goldT <= 0 && k.item === 'gold') k.item = null; }
   // ---- items ----
   if (k.rollT > 0) { k.rollT -= dt; if (k.rollT <= 0) { k.item = rollItem(st, k); k.itemCount = k.item === 'dash3' ? 3 : 1; emit(st, { type: 'itemGot', id: k.id, item: k.item }); } }
   else if (k.item && !stunned && k.rocketT <= 0) {
@@ -288,13 +349,20 @@ function stepItems(st, k, inp, dt, stunned) {
 
 // position-weighted item table: the leader gets defence, the back of the pack gets the catch-up items
 function rollItem(st, k) {
-  const n = st.karts.length, f = (k.place - 1) / Math.max(1, n - 1);
+  // how far back: by place and by distance behind the leader (about 6-7 s behind counts as all the way back)
+  const n = st.karts.length, fPlace = (k.place - 1) / Math.max(1, n - 1);
+  const lead = st.karts.reduce((m, o) => Math.max(m, o.prog), -Infinity), fDist = Math.min(1, Math.max(0, (lead - k.prog) / 8000));
+  const f = k.place === 1 ? 0 : 0.4 * fPlace + 0.6 * fDist;
   const table = f < 0.15 ? [['banana', 45], ['green', 35], ['dash', 20]]
     : f < 0.6 ? [['green', 25], ['red', 22], ['dash', 25], ['banana', 18], ['dash3', 10]]
-    : [['dash3', 26], ['red', 26], ['dash', 18], ['star', 18], ['green', 12], ['blue', 7], ['thunder', 5]];
+    : f < 0.75 ? [['dash3', 28], ['star', 22], ['red', 22], ['gold', 10], ['rocket', 10], ['blue', 8], ['thunder', 5], ['dash', 5]]
+    : [['dash3', 26], ['star', 26], ['rocket', 24], ['gold', 14], ['red', 12], ['blue', 8], ['thunder', 6]];   // the back of the pack: the strong ones
   if (f < 0.6) table.push(['coin', 14]);
-  if (f >= 0.3 && f < 0.6) table.push(['blue', 6]);
-  if (f >= 0.75) table.push(['rocket', 12]);
+  if (f >= 0.3 && f < 0.6) table.push(['blue', 6], ['gold', 5]);
+  // one thunder / blue shell at a time: not while someone holds one (or a blue shell is flying), and not for 30 s after one was used
+  const cool = st.cool || (st.cool = {});
+  const out = (it) => (cool[it] > st.t) || st.karts.some((o) => o !== k && o.item === it) || (it === 'blue' && st.objs.some((o) => o.type === 'blue'));
+  for (let i = table.length - 1; i >= 0; i--) if (COOL[table[i][0]] && out(table[i][0])) table.splice(i, 1);
   let r = st.rng() * table.reduce((a, b) => a + b[1], 0);
   for (const [it, w] of table) { if ((r -= w) < 0) return it; }
   return table[0][0];
@@ -306,9 +374,11 @@ function useItem(st, k, dir = 1) {
   const it = k.item, cx = Math.cos(k.yaw), cy = Math.sin(k.yaw);
   emit(st, { type: 'itemUse', id: k.id, item: it, dir });
   if (it === 'dash' || it === 'dash3') { k.boostT = Math.max(k.boostT, 1.2); remoteFx(k, { boost: 1.2 }); if (--k.itemCount <= 0) k.item = null; return; }
-  if (it === 'star') { k.starT = 7; k.item = null; return; }
+  if (it === 'star') { k.starT = STAR_T; k.item = null; return; }
+  // golden mushroom: as many boosts as you like for 7.5 s from the first one
+  if (it === 'gold') { if (!(k.goldT > 0)) k.goldT = 7.5; k.boostT = Math.max(k.boostT, 1.0); remoteFx(k, { boost: 1.0 }); return; }
   if (it === 'coin') { k.coins = Math.min(MAX_COINS, k.coins + 2); k.speed += 80; remoteFx(k, { speed: 80 }); k.item = null; emit(st, { type: 'coin', id: k.id, n: 2 }); return; }
-  if (it === 'rocket') { remoteFx(k, { rocket: 1 }); k.rocketT = ROCKET_T; k.rLat = k.lat; k.spinT = 0; k.tumbleT = 0; k.drift = 0; k.driftT = 0; k.driftLevel = 0; k.item = null; return; }
+  if (it === 'rocket') { remoteFx(k, { rocket: 1 }); k.rocketT = ROCKET_T; k.rocketFrom = k.place; k.rLat = k.lat; k.spinT = 0; k.tumbleT = 0; k.drift = 0; k.driftT = 0; k.driftLevel = 0; k.item = null; return; }
   if (it === 'thunder') {
     // everyone else: spins, drops the item and shrinks for a while (longer the further ahead they are)
     const n = st.karts.length;
@@ -318,13 +388,15 @@ function useItem(st, k, dir = 1) {
       o.item = null; o.hold = 0; o.rollT = 0; o.itemCount = 0;
       hitKart(st, o, 'spin', k.id);
     }
+    (st.cool || (st.cool = {})).thunder = st.t + COOL.thunder;
     emit(st, { type: 'thunder', id: k.id }); k.item = null; return;
   }
-  if (it === 'blue') { st.objs.push({ id: st.nextObj++, type: 'blue', s: k.s + 40, x: k.x, y: k.y, z: k.z + 40, idx: k.idx, owner: k.id, age: 0 }); k.item = null; return; }
+  if (it === 'blue') { (st.cool || (st.cool = {})).blue = st.t + COOL.blue; st.objs.push({ id: st.nextObj++, type: 'blue', s: k.s + 40, x: k.x, y: k.y, z: k.z + 40, idx: k.idx, owner: k.id, age: 0 }); k.item = null; return; }
   if (it === 'banana') {
     const b = { id: st.nextObj++, type: 'banana', x: k.x - cx * 62, y: k.y - cy * 62, z: k.z, idx: k.idx, owner: k.id, age: 0 };
+    if (k.air) Object.assign(b, { vx: 0, vy: 0, vz: 0, fly: true });   // dropped in the air (a jump, the glider): it falls
     // thrown forward: it arcs ahead of the kart and lands on the road
-    if (dir > 0) Object.assign(b, { x: k.x + cx * 50, y: k.y + cy * 50, vx: cx * (Math.max(0, k.speed) + 900), vy: cy * (Math.max(0, k.speed) + 900), vz: 440, fly: true });
+    if (dir > 0) Object.assign(b, { x: k.x + cx * 50, y: k.y + cy * 50, vx: cx * (Math.max(0, k.speed) + 1400), vy: cy * (Math.max(0, k.speed) + 1400), vz: 620, fly: true });
     st.objs.push(b); k.item = null; return;
   }
   // shells: forward from the nose, or rolled backwards from the tail (a red shell thrown back does not home)
@@ -349,9 +421,10 @@ function stepObjects(st, dt) {
   const T = st.track;
   for (const o of st.objs) {
     o.age += dt;
+    if (T.open && o.idx !== undefined && (o.idx <= 2 || o.idx >= T.N - 3)) { o.dead = true; continue; }   // off the end of an open road
     if (o.type === 'blue') { stepBlue(st, o, dt); continue; }
     if (o.type === 'banana') {
-      if (o.fly) { o.x += o.vx * dt; o.y += o.vy * dt; o.vz -= 1700 * dt; o.z += o.vz * dt; const l = T.locate(o.x, o.y, o.idx); o.idx = l.idx; if (Math.abs(l.lat) > WALL - 20) { o.vx *= -0.3; o.vy *= -0.3; } if (o.z <= l.z) { o.z = l.z; o.fly = false; } }
+      if (o.fly) { o.x += o.vx * dt; o.y += o.vy * dt; o.vz -= 1700 * dt; o.z += o.vz * dt; const l = T.locate(o.x, o.y, o.idx); o.idx = l.idx; if (Math.abs(l.lat) > WALL - 20) { o.vx *= -0.3; o.vy *= -0.3; } if (T.inGap(l.s)) { if (o.z < l.z - 500) o.dead = true; } else if (o.z <= l.z) { o.z = l.z; o.fly = false; } }   // (over the glider's gap there is no ground: it falls away)
       continue;
     }
     // homing: straight at a close target, otherwise along the course towards it
@@ -364,12 +437,23 @@ function stepObjects(st, dt) {
       o.yaw = wrapA(o.yaw + clamp(d, -5 * dt, 5 * dt));
     }
     o.x += Math.cos(o.yaw) * o.speed * dt; o.y += Math.sin(o.yaw) * o.speed * dt;
-    const loc = T.locate(o.x, o.y, o.idx); o.idx = loc.idx; o.z = loc.z;
+    const loc = T.locate(o.x, o.y, o.idx); o.idx = loc.idx;
+    // thrown from the air (a jump, the glider) it falls to the road; over the glider's gap it drops into it
+    if (T.inGap(loc.s) || o.z > loc.z + 1) { o.vz = (o.vz || 0) - 1700 * dt; o.z += o.vz * dt; if (T.inGap(loc.s)) { if (o.z < loc.z - 500) o.dead = true; continue; } if (o.z <= loc.z) { o.z = loc.z; o.vz = 0; } }
+    else { o.z = loc.z; o.vz = 0; }
     const lim = WALL - 16;
     if (Math.abs(loc.lat) > lim) {
       const side = Math.sign(loc.lat), over = Math.abs(loc.lat) - lim, tx = T.tan[loc.idx * 2], ty = T.tan[loc.idx * 2 + 1];
-      o.x -= -ty * side * over * 2; o.y -= tx * side * over * 2;
+      const wsc = T.wsAt(loc.s); o.x -= -ty * side * over * 2 * wsc; o.y -= tx * side * over * 2 * wsc;
       o.yaw = wrapA(2 * loc.yaw - o.yaw); // mirror across the wall
+      if (o.type === 'green') o.bounces++;
+    }
+    // the island of a split: shells bounce off it too
+    const ih = T.islandAt(loc.s);
+    if (ih > 0 && Math.abs(loc.lat) < ih + 8) {
+      const side = Math.sign(loc.lat) || 1, over = ih + 8 - Math.abs(loc.lat), tx = T.tan[loc.idx * 2], ty = T.tan[loc.idx * 2 + 1], wsc = T.wsAt(loc.s);
+      o.x += -ty * side * over * 2 * wsc; o.y += tx * side * over * 2 * wsc;
+      o.yaw = wrapA(2 * loc.yaw - o.yaw);
       if (o.type === 'green') o.bounces++;
     }
     if (o.age > (o.type === 'red' ? 9 : 7) || o.bounces > 6) o.dead = true;
@@ -430,9 +514,20 @@ function rocketMove(st, k, dt) {
   k.x = p[0]; k.y = p[1]; k.z = p[2];
   const loc2 = T.locate(k.x, k.y, k.idx);
   k.yaw = wrapA(k.yaw + wrapA(loc2.yaw - k.yaw) * Math.min(1, dt * 8));
+  const n = st.karts.length;
+  if (ROCKET_T - k.rocketT > 1.5 && (k.place === 1 || (k.rocketFrom || k.place) - k.place >= Math.ceil(n / 3))) k.rocketT = Math.min(k.rocketT, 0);   // passed a third of the field, or in front: done
   if (k.rocketT <= 0 && T.glider && loc2.s > T.glider.s - 200 && loc2.s < T.glider.gapTo + 150) k.rocketT = 0.02;   // never let go over the gap
   if (k.rocketT <= 0) { k.rocketT = 0; k.speed = VMAX; k.boostT = Math.max(k.boostT, 0.5); }
   return loc2;
+}
+
+// a boulder rolling down the climb flattens whoever it meets (stars and rockets are fine)
+function stepBoulders(st) {
+  const T = st.track; if (!T.hazards.length) return;
+  for (const b of bouldersAt(T, st.t)) for (const k of st.karts) {
+    if (k.fallT > 0 || k.puppet || b.age < 0.6) continue;   // (it appears first: no hit as it comes in)
+    if (Math.hypot(k.x - b.x, k.y - b.y) < b.h.R + KART_R - 8 && Math.abs(k.z + 20 - b.z) < 110 + (b.h.kind === 'car' ? 40 : 0)) hitKart(st, k, b.h.hit, -1);
+  }
 }
 
 function loseCoins(st, k, n) { const lost = Math.min(n, k.coins); if (lost) { k.coins -= lost; emit(st, { type: 'coinLose', id: k.id, n: lost, x: k.x, y: k.y, z: k.z }); } }
@@ -457,7 +552,7 @@ function stepBoxes(st, dt) {
     if (b.downT > 0) { b.downT -= dt; continue; }
     for (const k of st.karts) {
       if (Math.hypot(k.x - b.x, k.y - b.y) < 52 && Math.abs(k.z - b.z) < 80) {
-        b.downT = 2.5; emit(st, { type: 'box', id: k.id, x: b.x, y: b.y, z: b.z });
+        b.downT = 1.0; emit(st, { type: 'box', id: k.id, x: b.x, y: b.y, z: b.z });
         if (!k.item && k.rollT <= 0 && !k.finished) { k.rollT = 1.0; emit(st, { type: 'roll', id: k.id }); }
         break;
       }
@@ -500,6 +595,11 @@ function cpuInput(st, k, dt) {
     const lo = T.locate(o.x, o.y, o.idx); let ahead = lo.s - k.s; if (ahead < 0) ahead += L;
     if (ahead > 40 && ahead < 650 && Math.abs(lo.lat - line) < 90) line = lo.lat + (lo.lat > 0 ? -150 : 150);
   }
+  // and the boulders coming down the climb
+  if (T.hazards.length) for (const b of bouldersAt(T, st.t)) { let ahead = b.s - k.s; if (ahead < 0) ahead += L; if (ahead > 0 && ahead < (b.h.down ? 2400 : 1500) && Math.abs(b.lat - line) < 190) line = b.lat + (b.lat > 0 ? -250 : 250); }
+  // a split: keep to one side of the island (the side it is on, or its own lane's side before it)
+  const ihA = Math.max(T.islandAt(k.s + look), T.islandAt(k.s + look * 0.5), T.islandAt(k.s));
+  if (ihA > 0) { const sd = T.islandAt(k.s) > 0 ? (Math.sign(k.lat) || 1) : (Math.sign(k.lane) || 1); line = sd * Math.max(ihA + 80, Math.min(260, line * sd)); }
   const p = T.point(k.s + look, line);
   const want = Math.atan2(p[1] - k.y, p[0] - k.x), d = wrapA(want - k.yaw);
   const steer = clamp(d * 2.6, -1, 1);
@@ -515,7 +615,7 @@ function cpuInput(st, k, dt) {
     k.itemWait -= dt;
     if (k.itemWait <= 0) {
       const it = k.item;
-      if (it === 'dash' || it === 'dash3') item = Math.abs(kAhead) < 1 / 2500;
+      if (it === 'dash' || it === 'dash3' || it === 'gold') item = Math.abs(kAhead) < 1 / 2500;
       else if (it === 'star' || it === 'red' || it === 'coin' || it === 'blue' || it === 'thunder' || it === 'rocket') item = true;
       else if (it === 'banana') { item = st.karts.some((o) => o !== k && o.prog < k.prog && k.prog - o.prog < 500) || k.itemWait < -6; dir = -1; }
       else if (it === 'green') {

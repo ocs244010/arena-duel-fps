@@ -15,7 +15,7 @@ import { Renderer } from './render/renderer.js';
 import { SKIN_PALETTE } from './render/playermodel.js';
 import { openPaintEditor, loadPaint, renderPreview, loadGallery, saveToGallery, deleteFromGallery, usePaint, readPaintFile } from './skinpaint.js';
 import { AudioEngine } from './audio/audio.js';
-import { COURSE_LIST } from './race/track.js';
+import { COURSE_LIST, CUPS } from './race/track.js';
 import { RACE_KEYS } from './race/race.js';
 
 const $ = (id) => document.getElementById(id);
@@ -103,7 +103,7 @@ setView('home');
 for (const b of document.querySelectorAll('#menu [data-go]')) b.onclick = () => setView(b.dataset.go);
 $('menu').querySelector('.view-back').onclick = () => setView(VIEW_PARENT[$('menu').dataset.view] || 'home');
 // ---- kart race (レース): its own screen and game (client/race/); your character and drawing drive the kart ----
-for (const c of COURSE_LIST) { const o = document.createElement('option'); o.value = c.id; o.textContent = c.title; $('race-course').appendChild(o); }
+for (const cup of CUPS) { const gr = document.createElement('optgroup'); gr.label = cup.name; for (const id of cup.courses) { const c = COURSE_LIST.find((x) => x.id === id); if (!c) continue; const o = document.createElement('option'); o.value = c.id; o.textContent = c.title; gr.appendChild(o); } $('race-course').appendChild(gr); }
 if (!COURSE_LIST.some((c) => c.id === settings.raceCourse)) settings.raceCourse = COURSE_LIST[0].id;
 $('race-course').value = settings.raceCourse; $('race-skill').value = settings.raceSkill || 'normal';
 const raceBlurb = () => { $('race-course-blurb').textContent = (COURSE_LIST.find((c) => c.id === settings.raceCourse) || {}).blurb || ''; };
