@@ -9,7 +9,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { paintTexture } from '../render/playermodel.js';
 import { loadPaint, loadGallery } from '../skinpaint.js';
 import { PLAYER_COLORS } from '../../shared/constants.js';
-import { buildTrack, COURSES, bouldersAt, trainAt } from './track.js';
+import { buildTrack, COURSES, bouldersAt, trainAt, bridgeAngle } from './track.js';
 import { createRace, stepRace, ITEM_JA, raceTimeText } from './sim.js';
 import { hostSnapshot, forGuest, applySnapshot, guestUpdate, applyGuestUpdate } from './racenet.js';
 import { buildCourse, makeSky, SUN_DIR, canvasTex } from './scenery.js';
@@ -474,6 +474,7 @@ export function startRace(opts) {
       if (v.held) { v.held.position.set(k.x - cy * 50, k.y - sy * 50, k.z + 4); v.held.rotation.z = heldType === 'banana' ? k.yaw : now / 120; }
       if (v.tag) { v.tag.position.set(k.x, k.y, k.z + 76); v.tag.visible = !intro && Math.hypot(k.x - me.x, k.y - me.y) < 2600; }
     });
+    if (course.leaf) course.leaf.rotation.y = -bridgeAngle(T, st.t);   // the drawbridge lifts
     if (trainMesh) {
       const R = T.train, tr = trainAt(T, st.t);
       trainMesh.visible = !!(tr && tr.u !== null);
